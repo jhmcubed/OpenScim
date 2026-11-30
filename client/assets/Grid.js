@@ -3,11 +3,19 @@ import { parseDisplayMode } from "./deployment.js";
 import { attackRangesDefaults, readAttackRangesSettings, isAttackDragProtected } from "/plugins/attackRanges.js";
 import { projectileOverrideDefaults, readProjectileOverrideSettings } from "/plugins/projectileOverride.js";
 import { getDefenceTrackerInfoboxes } from "/plugins/defenceTracker.js";
+import { mountCombatAchievementsPanel } from "/combatAchievements/panel.js";
+import { mountCombatAchievementsSetup, hasCombatAchievements } from "/combatAchievements/setup.js";
+import { getCombatAchievementsEngine } from "/combatAchievements/index.js";
+import { subscribeToChat as subscribeToCombatAchievementsChat, getChatMessages as getCombatAchievementsChat, mergeChatMessages as mergeCombatAchievementsChat } from "/combatAchievements/chat.js";
 import { pickLobbyObject } from "/lobby/gateways.js";
 import { lobbyBeforeTick, lobbyAfterTick, followRemotePlayer, lobbyLink, lobbyFollowFacing } from "/net/lobbyLink.js";
+import { duoActive, duoAttach, duoEngine, duoLeave, duoNpcOptions, duoSendWalk, duoTickDue } from "/net/duoLink.js";
 import { startBackgroundBeat } from "/net/backgroundBeat.js";
-import { subscribeLobbyChat, getLobbyChatSnapshot, setLobbyChatDraft, sendLobbyChat, chatKeyStartsTyping, createChatboxMerge, PUBLIC_CHAT_MODES, setLobbyChatFilter, CHAT_VIEW_TABS, setLobbyChatTab, chatboxTabLines, clearLobbyChatHistory } from "/net/lobbyChat.js";
+import { isChatLocked, setChatTyping, subscribeChatLock, unlocksChat, LOCKED_CHAT_TEXT, LOCKED_CHAT_COLOR, wasdCameraStore } from "/plugins/wasdCamera.js";
+const wasdCameraOn = () => wasdCameraStore.getState().enabled;
+import { subscribeLobbyChat, getLobbyChatSnapshot, setLobbyChatDraft, sendLobbyChat, cancelChatPrompt, chatKeyStartsTyping, createChatboxMerge, PUBLIC_CHAT_MODES, setLobbyChatFilter, CLAN_CHAT_MODES, setClanChatFilter, CHAT_VIEW_TABS, setLobbyChatTab, chatboxTabLines, clearLobbyChatHistory } from "/net/lobbyChat.js";
 import { combatLevelColor } from "/util/combatLevelColor.js";
+import { ClanPanel } from "/ui/clanPanel.js";
 import { replayMarkerStore, findUndoFrameIndex, addMarker, isOnTimeline, pickMarker, pickAutoMarker, nameNewAutoMarkers, describeMarker, isRollbackHeld, holdAfterRollback, releaseRollback, showReplayMessage } from "/replay/markers.js";
 import { createTickLogPanel } from "/replay/tickLogPanel.js";
 import { createTraceStrip } from "/replay/traceStrip.js";
@@ -331,6 +339,21 @@ import {
 var pn = toEsModule(requireReact(), 1);
 var gn = requireReactDom();
 var wn = requireJsxRuntime();
+// The list of the fight's combat achievements to go for, in the Practice menu's Setup tab
+// (client/combatAchievements/setup.js, mounted here).
+function CombatAchievementsSetupMount({ kind: kind }) {
+  const ref = (0, pn.useRef)(null);
+  (0, pn.useEffect)(() => (ref.current ? mountCombatAchievementsSetup(ref.current, kind) : undefined), [kind]);
+  return (0, wn.jsx)("div", {
+    ref: ref,
+  });
+}
+// The Combat Achievements tab: its content is client/combatAchievements/panel.js, mounted here.
+function CombatAchievementsContent() {
+  const ref = (0, pn.useRef)(null);
+  (0, pn.useEffect)(() => mountCombatAchievementsPanel(ref.current), []);
+  return (0, wn.jsx)("div", { ref, style: { height: "100%" } });
+}
 var BROWSERS = [
   {
     name: "Chrome",
@@ -4047,6 +4070,9 @@ var nxe = {
   },
   get settings() {
     return rae("tabs/options.png");
+  },
+  get clanChat() {
+    return rae("tabs/clan_chat.png");
   },
 };
 var oxe = {
@@ -8881,6 +8907,7 @@ function ReplayPresentationStateSchema(ez) {
         "prayer",
         "equipment",
         "settings",
+        "clanChat",
       ]),
       compactOrbsEnabled: zBoolean(),
       compactOrbsLayout: zEnum(["vertical", "horizontal", "horizontal-wide"]),
@@ -10233,6 +10260,10 @@ function EPe(ez) {
   return true === ez.supported || ("combat" === ez.category && isSupportedCombatSpell(ez.label));
 }
 function OPe(ez, eA) {
+  // WIKI (Vengeance): "the spell icon will be greyed out if the spell is on cooldown".
+  if (ez.label === "Vengeance" && eA?.vengeanceCooldownTicks > 0) {
+    return false;
+  }
   return (
     (!eA || !!hasMagicLevelForSpell(ez.label, eA.magicLevel)) &&
     (ez.supported === true
@@ -10639,6 +10670,59 @@ var STANDARD_GRID = [
   IPe("lvl_7_enchant", "Lvl-7 Enchant", "utility", 93, [RUNE_ITEM_IDS.blood, RUNE_ITEM_IDS.cosmic, RUNE_ITEM_IDS.soul]),
   standardCombatSpell("Fire Surge"),
 ];
+// The Lunar spellbook (WIKI: Lunar spellbook): its 46 spells in level order, ties in the wiki's order (inferred, as
+// the other grids: the wiki gives no interface order). Vengeance is cast (client/engine/vengeance.js); the rest show,
+// unavailable, as the other books' do. The categories are inferred: Vengeance and Vengeance Other are combat, the
+// teleports teleports, the rest utility. The home teleport, Minigame Teleport and Teleport to Target take the icons
+// the other books use (the pack's Lunar folder has none for them).
+var LUNAR_GRID = [
+  IPe("home_teleport", "Lunar Home Teleport", "teleport", 1, [], true),
+  IPe("minigame_teleport", "Minigame Teleport", "teleport", 1, []),
+  IPe("bake_pie", "Bake Pie", "utility", 65, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.fire, RUNE_ITEM_IDS.water]),
+  IPe("geomancy", "Geomancy", "utility", 65, [RUNE_ITEM_IDS.nature, RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.earth]),
+  IPe("monster_examine", "Monster Examine", "utility", 66, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.cosmic, RUNE_ITEM_IDS.mind]),
+  IPe("cure_plant", "Cure Plant", "utility", 66, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.earth]),
+  IPe("npc_contact", "Astral Contact", "utility", 67, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.cosmic, RUNE_ITEM_IDS.air]),
+  IPe("cure_other", "Cure Other", "utility", 68, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.earth]),
+  IPe("humidify", "Humidify", "utility", 68, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.water, RUNE_ITEM_IDS.fire]),
+  IPe("moonclan_teleport", "Moonclan Teleport", "teleport", 69, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.earth]),
+  IPe("tele_group_moonclan", "Tele Group Moonclan", "teleport", 70, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.earth]),
+  IPe("cure_me", "Cure Me", "utility", 71, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.cosmic]),
+  IPe("ourania_teleport", "Ourania Teleport", "teleport", 71, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.earth]),
+  IPe("hunter_kit", "Hunter Kit", "utility", 71, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.earth]),
+  IPe("waterbirth_teleport", "Waterbirth Teleport", "teleport", 72, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.water]),
+  IPe("tele_group_waterbirth", "Tele Group Waterbirth", "teleport", 73, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.water]),
+  IPe("cure_group", "Cure Group", "utility", 74, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.cosmic]),
+  IPe("stat_spy", "Stat Spy", "utility", 75, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.cosmic, RUNE_ITEM_IDS.body]),
+  IPe("barbarian_teleport", "Barbarian Teleport", "teleport", 75, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.fire]),
+  IPe("tele_group_barbarian", "Tele Group Barbarian", "teleport", 76, [RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.fire, RUNE_ITEM_IDS.astral]),
+  IPe("spin_flax", "Spin Flax", "utility", 76, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.nature, RUNE_ITEM_IDS.air]),
+  IPe("superglass_make", "Superglass Make", "utility", 77, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.fire, RUNE_ITEM_IDS.air]),
+  IPe("khazard_teleport", "Khazard Teleport", "teleport", 78, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.water]),
+  IPe("tan_leather", "Tan Leather", "utility", 78, [RUNE_ITEM_IDS.nature, RUNE_ITEM_IDS.fire, RUNE_ITEM_IDS.astral]),
+  IPe("dream", "Dream", "utility", 79, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.cosmic, RUNE_ITEM_IDS.body]),
+  IPe("tele_group_khazard", "Tele Group Khazard", "teleport", 79, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.water]),
+  IPe("string_jewellery", "String Jewellery", "utility", 80, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.earth, RUNE_ITEM_IDS.water]),
+  IPe("stat_restore_pot_share", "Stat Restore Pot Share", "utility", 81, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.earth, RUNE_ITEM_IDS.water]),
+  IPe("magic_imbue", "Magic Imbue", "utility", 82, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.fire, RUNE_ITEM_IDS.water]),
+  IPe("fertile_soil", "Fertile Soil", "utility", 83, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.earth, RUNE_ITEM_IDS.nature]),
+  IPe("boost_potion_share", "Boost Potion Share", "utility", 84, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.earth, RUNE_ITEM_IDS.water]),
+  IPe("fishing_guild_teleport", "Fishing Guild Teleport", "teleport", 85, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.water]),
+  IPe("teleport_to_bounty_target", "Teleport to Target", "teleport", 85, [RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.chaos, RUNE_ITEM_IDS.death]),
+  IPe("tele_group_fishing_guild", "Tele Group Fishing Guild", "teleport", 86, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.water]),
+  IPe("plank_make", "Plank Make", "utility", 86, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.nature, RUNE_ITEM_IDS.earth]),
+  IPe("catherby_teleport", "Catherby Teleport", "teleport", 87, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.water]),
+  IPe("tele_group_catherby", "Tele Group Catherby", "teleport", 88, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.water]),
+  IPe("ice_plateau_teleport", "Ice Plateau Teleport", "teleport", 89, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.water]),
+  IPe("recharge_dragonstone", "Recharge Dragonstone", "utility", 89, [RUNE_ITEM_IDS.soul, RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.water]),
+  IPe("tele_group_ice_plateau", "Tele Group Ice Plateau", "teleport", 90, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.water]),
+  IPe("energy_transfer", "Energy Transfer", "utility", 91, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.nature]),
+  IPe("heal_other", "Heal Other", "utility", 92, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.blood]),
+  IPe("vengeance_other", "Vengeance Other", "combat", 93, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.earth, RUNE_ITEM_IDS.death]),
+  IPe("vengeance", "Vengeance", "combat", getRequiredMagicLevel("Vengeance"), getSpellRuneTypes("Vengeance"), true),
+  IPe("heal_group", "Heal Group", "utility", 95, [RUNE_ITEM_IDS.astral, RUNE_ITEM_IDS.law, RUNE_ITEM_IDS.blood]),
+  IPe("spellbook_swap", "Spellbook Swap", "utility", getRequiredMagicLevel("Spellbook Swap"), getSpellRuneTypes("Spellbook Swap"), true),
+];
 function FPe() {
   return "/assets/ui/packs/" + uie() + "/spells";
 }
@@ -10671,8 +10755,8 @@ var SPELLBOOKS = {
     return {
       type: "lunar",
       iconDir: FPe() + "/lunar_spell",
-      grid: [],
-      available: false,
+      grid: LUNAR_GRID,
+      available: true,
     };
   },
 };
@@ -13007,6 +13091,16 @@ var MechanicsSettings = ({
         id: "assists",
         title: "Practice aids",
         content: fj(assists),
+      });
+    }
+    const combatAchievementsKind = encounterSnapshot?.kind ?? getCombatAchievementsEngine()?.getEncounterKind?.() ?? null;
+    if (hasCombatAchievements(combatAchievementsKind)) {
+      fp.push({
+        id: "combatAchievements",
+        title: "Combat achievements",
+        content: (0, wn.jsx)(CombatAchievementsSetupMount, {
+          kind: combatAchievementsKind,
+        }),
       });
     }
     if (eC && fl.length > 0 && onExecuteEncounterCommand) {
@@ -18138,6 +18232,7 @@ var pIe = {
   isAlive: "player-combat",
   markOfDarknessActive: "player-combat",
   markOfDarknessTicksRemaining: "player-combat",
+  prayerRegenerationTicksRemaining: "player-combat",
   playerHP: "player-combat",
   maxHP: "player-combat",
   poisonVarp: "player-combat",
@@ -20684,7 +20779,8 @@ function useSimulationWiring({
   };
   // In the lobby with the other players (client/net/lobbyLink.js) the game goes on unfocused or hidden: the others
   // still see this player. Read when the focus changes, which is when this renders.
-  const fg = Iae(pauseWhenUnfocused) && !lobbyLink.active;
+  // So does a fight of several players (client/net/duoLink.js): the others' game does not wait.
+  const fg = Iae(pauseWhenUnfocused) && !lobbyLink.active && !duoActive();
   const fh = (0, pn.useRef)(fg);
   fh.current = fg;
   (0, pn.useLayoutEffect)(() => {
@@ -20819,7 +20915,8 @@ function useSimulationWiring({
         hF >= current30 &&
         current31.canAdvanceTick() &&
         !current31.isTutorialPaused();
-      if (hG <= hF && !hK && gd.current.pending === 0) {
+      // In a run of others (client/net/duoLink.js) an input goes at once: the server's tick is its only wait.
+      if (duoActive() || (hG <= hF && !hK && gd.current.pending === 0)) {
         hE();
       } else {
         gd.current.push(hG, aZ() ? () => e6(hE) : hE);
@@ -21455,7 +21552,8 @@ function useSimulationWiring({
     gU,
   ]);
   const [gY, gZ] = (0, pn.useState)("entry");
-  fm.current = fj;
+  // A run of two (client/net/duoLink.js): its engine while it is shown, else the application's own.
+  fm.current = duoEngine(fj);
   const h0 = (0, pn.useCallback)(
     (hE, hF) => {
       hE.boundaryMs = hF + (hE.frozenRemainingMs ?? hE.intervalMs);
@@ -22064,7 +22162,7 @@ function useSimulationWiring({
       const i0 = performance.now();
       lobbyBeatAt = i0;
       // Hidden, the game waits; not in the lobby with the other players, where the beat below runs it.
-      if ("hidden" === document.visibilityState && !lobbyLink.active) {
+      if ("hidden" === document.visibilityState && !lobbyLink.active && !duoActive()) {
         hH = null;
         hK = dF.request(hW);
         return;
@@ -22073,6 +22171,10 @@ function useSimulationWiring({
       hH = i0;
       const i2 = dF.clock.now(i0);
       const current44 = fm.current;
+      // A run of others (client/net/duoLink.js): a walk goes the moment it is clicked, and the tick is the
+      // server's, played the frame it comes (duoTickDue; null outside a run, where the clock below decides).
+      duoSendWalk(fE.current);
+      const duoDue = duoTickDue();
       if (
         !(null === hV.countdownKey) &&
         (gR.current !== current43 ||
@@ -22089,7 +22191,7 @@ function useSimulationWiring({
       if (
         current44 === hV.engine &&
         hV.frozenRemainingMs === null &&
-        i2 >= hV.boundaryMs
+        (duoDue ?? i2 >= hV.boundaryMs)
       ) {
         const i4 = hV.countdownKey !== null ? i2 : hV.boundaryMs;
         fF.current.n$();
@@ -22254,7 +22356,7 @@ function useSimulationWiring({
     // In the lobby with the other players (client/net/lobbyLink.js) the game goes on in a window that is hidden or
     // covered, where the browser sends no frames: a beat runs the loop when no frame has for a quarter of a second.
     const stopLobbyBeat = startBackgroundBeat(() => {
-      if (!hL || !lobbyLink.active || dF.suspended || performance.now() - lobbyBeatAt < 250) {
+      if (!hL || !(lobbyLink.active || duoActive()) || dF.suspended || performance.now() - lobbyBeatAt < 250) {
         return;
       }
       if (null !== hK) {
@@ -22458,6 +22560,7 @@ function useSimulationWiring({
     }
   };
   const hj = (hE, hF, hG, hH, hJ = false) => {
+    duoLeave(); // a restart leaves a fight of others (client/net/duoLink.js): the solo fight's engine is back
     fF.current.reset();
     gd.current.clear();
     ERe.reset();
@@ -22544,6 +22647,7 @@ function useSimulationWiring({
     return true;
   };
   const hm = (hE) => {
+    duoLeave(); // before the start is planned: on the solo fight's engine
     const hF = hE
       ? hE.startPosition
       : (fm.current.planRestartStart() ?? undefined);
@@ -22662,6 +22766,8 @@ function useSimulationWiring({
     window.addEventListener("vardorvis-command",handle);
     return () => window.removeEventListener("vardorvis-command",handle);
   },[fo.encounter.kind,hs]);
+  // A fight of two (client/net/duoLink.js): the engine ref, the state setter and the live tick, for its run.
+  pn.useEffect(() => duoAttach({ engineRef: fm, setState: fp, kind: fo.encounter.kind, liveTick: gh }), [fo.encounter.kind]);
   // An NPC's option that its encounter takes (cLe, acceptsNpcOption), of any kind.
   pn.useEffect(() => {
     acceptsNpcOption = (actorId, option) => !gM.replayMode && fm.current.acceptsInput({ kind: "npcOption", actorId, option });
@@ -22912,6 +23018,26 @@ function useSimulationWiring({
           fm.current.injectAction({
             type: "castDeathCharge",
           });
+          fp(fm.current.getState());
+        });
+      }
+    },
+    // Vengeance, of the Lunar spellbook (client/engine/vengeance.js).
+    handleVengeanceCast: () => {
+      if (!gM.replayMode) {
+        gs(() => {
+          gM.recordAction({ type: "castVengeance" });
+          fm.current.injectAction({ type: "castVengeance" });
+          fp(fm.current.getState());
+        });
+      }
+    },
+    // Spellbook Swap, of the Lunar spellbook (client/engine/spellbookSwap.js), to the book chosen.
+    handleSpellbookSwapCast: (spellbook) => {
+      if (!gM.replayMode) {
+        gs(() => {
+          gM.recordAction({ type: "castSpellbookSwap", spellbook });
+          fm.current.injectAction({ type: "castSpellbookSwap", spellbook });
           fp(fm.current.getState());
         });
       }
@@ -27277,6 +27403,9 @@ var TOe = XCe.x + 3;
 var OPAQUE_INK = {
   message: "#000000",
   publicText: "#0000ff",
+  // WIKI (Chat Interface): a clan line is "[channel] Name: text", the text dark red, the channel blue; to confirm by OBS.
+  clanText: "#7f0000",
+  channel: "#0000ff",
   caret: "#0000ff",
   shadow: false,
   highlights: {
@@ -27287,6 +27416,9 @@ var OPAQUE_INK = {
 var TRANSPARENT_INK = {
   message: "#ffffff",
   publicText: "#9090ff",
+  // WIKI (Chat Interface), the transparent chatbox's; to confirm by OBS.
+  clanText: "#ef5050",
+  channel: "#9090ff",
   caret: "#9090ff",
   shadow: true,
   highlights: {},
@@ -27321,6 +27453,17 @@ function AOe({ segments: segments, ink: eA }) {
   );
 }
 var ChatLine = (0, pn.memo)(function ({ entry: entry, scale: scale, ink: eB }) {
+  // The clan's line (client/net/lobbyChat.js): "[channel] Name: text".
+  if ("clan" === entry.kind) {
+    return (0, wn.jsxs)("div", {
+      className: "chatbox__line chatbox__line--speaker chatbox__line--clan",
+      children: [
+        (0, wn.jsxs)("span", { className: "chatbox__channel", style: { color: eB.channel, whiteSpace: "nowrap", flex: "none", marginRight: scale * 3 }, children: ["[", (0, wn.jsx)("bdi", { children: entry.channel }), "] "] }),
+        (0, wn.jsxs)("span", { className: "chatbox__speaker", style: { marginRight: scale * 3 }, children: [(0, wn.jsx)("bdi", { children: entry.speaker }), ": "] }),
+        (0, wn.jsx)("span", { className: "chatbox__said", style: { color: eB.clanText }, children: (0, wn.jsx)(AOe, { segments: entry.segments, ink: eB }) }),
+      ],
+    });
+  }
   if ("public" === entry.kind && entry.speaker !== undefined) {
     return (0, wn.jsxs)("div", {
       className: "chatbox__line chatbox__line--speaker",
@@ -27384,10 +27527,43 @@ function EOe(ez) {
 // server's chat is on, a real input under it takes the keys: a character no keybind uses, Enter or Backspace pressed
 // outside any field goes to it; Enter sends, Escape leaves it. Its keys stop at the input (F1-F12 excepted), so no
 // hotkey of the page sees them.
+// WASD Camera (client/plugins/wasdCamera.js): while the chat is locked the line reads "Press Enter to Chat...",
+// and only Enter, "/" or ":" starts typing; Escape clears the line, and leaving the input locks it again.
+// A prompt of the chatbox (client/net/lobbyChat.js startChatPrompt; Yama duo's "Enter name"), as the game draws
+// its name entry: over the whole chatbox, the label centred, the typed text under it in blue with the star. A
+// press outside the chatbox answers nothing.
+function ChatPromptView({ prompt: prompt, scale: scale, ink: ink = OPAQUE_INK }) {
+  (0, pn.useEffect)(() => {
+    const onDown = (event) => {
+      if (!event.target?.closest?.(".chatbox__scrollarea, .chatbox__input, .chatbox__controls")) cancelChatPrompt();
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    return () => window.removeEventListener("pointerdown", onDown, true);
+  }, []);
+  return (0, wn.jsxs)("div", {
+    className: "chatbox__prompt",
+    style: { position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 2 * scale, fontSize: 16 * scale, lineHeight: scale * 14 + "px", textShadow: textShadow(ink, Math.max(1, Math.round(scale))) ?? "none" },
+    children: [
+      // The chatbox's own ink (OPAQUE_INK: the game's black and blue on its stone; TRANSPARENT_INK: white and light
+      // blue with a shadow, readable over the scene).
+      (0, wn.jsx)("div", { className: "chatbox__prompt-label", style: { color: ink.message }, children: prompt.label + ":" }),
+      (0, wn.jsxs)("div", { className: "chatbox__prompt-text", style: { color: ink.publicText }, children: [(0, wn.jsx)("bdi", { children: prompt.draft }), "*"] }),
+    ],
+  });
+}
 function LobbyChatInput({ chat: chat, ink: ink, width: width }) {
   const input = (0, pn.useRef)(null);
   const latest = (0, pn.useRef)(chat);
   latest.current = chat;
+  const [locked, setLocked] = (0, pn.useState)(isChatLocked);
+  (0, pn.useEffect)(() => {
+    setLocked(isChatLocked());
+    return subscribeChatLock(() => setLocked(isChatLocked()));
+  }, []);
+  // A prompt of the chatbox (ChatPromptView) takes the keys as it opens.
+  (0, pn.useEffect)(() => {
+    if (chat.prompt) input.current?.focus();
+  }, [Boolean(chat.prompt)]);
   (0, pn.useEffect)(() => {
     if (!chat.available) {
       return;
@@ -27399,7 +27575,15 @@ function LobbyChatInput({ chat: chat, ink: ink, width: width }) {
       }
       const draft = latest.current.draft;
       const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
-      if (plain && !event.shiftKey && event.key === "Enter") {
+      if (isChatLocked()) {
+        if (!unlocksChat(event)) {
+          return;
+        }
+        if (event.key !== "Enter") {
+          setLobbyChatDraft(draft + event.key);
+        }
+        el.focus();
+      } else if (plain && !event.shiftKey && event.key === "Enter") {
         if (draft.trim() === "") {
           el.focus();
         } else {
@@ -27427,13 +27611,18 @@ function LobbyChatInput({ chat: chat, ink: ink, width: width }) {
     children: [
       (0, wn.jsxs)("span", {
         className: "chatbox__typing-line",
+        // Under a prompt the line is the prompt's (ChatPromptView); its field still takes the keys.
+        style: chat.prompt ? { visibility: "hidden" } : undefined,
         children: [
           (0, wn.jsx)("bdi", { children: chat.name }),
           ": ",
           (0, wn.jsxs)("span", {
             className: "chatbox__typed",
-            style: { color: ink.caret },
-            children: [(0, wn.jsx)("bdi", { children: chat.available ? chat.draft : "" }), "*"],
+            // Locked, the line is white (LOCKED_CHAT_COLOR), not the typing colour.
+            style: { color: locked ? LOCKED_CHAT_COLOR : ink.caret },
+            children: locked
+              ? [LOCKED_CHAT_TEXT]
+              : [(0, wn.jsx)("bdi", { children: chat.available ? chat.draft : "" }), "*"],
           }),
         ],
       }),
@@ -27448,6 +27637,8 @@ function LobbyChatInput({ chat: chat, ink: ink, width: width }) {
           value: chat.draft,
           style: { width: width },
           onChange: (event) => setLobbyChatDraft(event.target.value),
+          onFocus: () => setChatTyping(true),
+          onBlur: () => setChatTyping(false),
           onKeyDown: (event) => {
             if (/^F\d{1,2}$/.test(event.key)) {
               return;
@@ -27461,6 +27652,13 @@ function LobbyChatInput({ chat: chat, ink: ink, width: width }) {
               sendLobbyChat();
               event.currentTarget.blur();
             } else if (event.key === "Escape") {
+              event.preventDefault();
+              cancelChatPrompt(); // a prompt of the chatbox (lobbyChat.js): Escape answers nothing
+              if (wasdCameraOn()) {
+                setLobbyChatDraft("");
+              }
+              event.currentTarget.blur();
+            } else if (event.key === "Backspace" && event.currentTarget.value === "" && wasdCameraOn()) {
               event.preventDefault();
               event.currentTarget.blur();
             } else if (event.key === "Tab") {
@@ -27620,6 +27818,14 @@ var Chatbox = (0, pn.memo)(function ({
         onClick: () => clearLobbyChatHistory("public"),
       },
     ],
+  }));
+  // The Clan stone's menu (client/net/lobbyChat.js): its lines shown or not.
+  const clanChatMenu = useContextMenu().bindContextMenu(() => ({
+    entries: CLAN_CHAT_MODES.map((entry) => ({
+      action: entry.entry,
+      target: "Clan",
+      onClick: () => setClanChatFilter(entry.mode),
+    })),
   }));
   const eN = (0, pn.useRef)(null);
   const eO = (0, pn.useRef)(null);
@@ -27937,10 +28143,13 @@ var Chatbox = (0, pn.memo)(function ({
             height: XCe.height * scale,
           },
           onWheel: fm,
-          children: (0, wn.jsx)("div", {
+          children: [
+          lobbyChat?.prompt && (0, wn.jsx)(ChatPromptView, { prompt: lobbyChat.prompt, scale: scale, ink: eK }, "prompt"),
+          (0, wn.jsx)("div", {
             ref: fh,
             className: "chatbox__lines",
             style: {
+              visibility: lobbyChat?.prompt ? "hidden" : undefined,
               left: 3 * scale,
               width: (XCe.width - 3) * scale,
               bottom: fe.linesBottom * scale,
@@ -27960,7 +28169,8 @@ var Chatbox = (0, pn.memo)(function ({
                 fB.key,
               ),
             ),
-          }),
+          }, "lines"),
+          ],
         }),
       visible &&
         (0, wn.jsxs)("div", {
@@ -28092,6 +28302,8 @@ var Chatbox = (0, pn.memo)(function ({
       }),
       FIXED_CHAT_TAB_SLOT_X.map((fB, fD) => {
         const publicChatMode = lobbyChat?.name ? PUBLIC_CHAT_MODES.find((entry) => entry.mode === lobbyChat.filter) : undefined;
+        const clanChatMode = CLAN_CHAT_MODES.find((entry) => entry.mode === (lobbyChat?.clanFilter ?? "on"));
+        const stoneMode = 2 === fD ? publicChatMode : 5 === fD ? clanChatMode : undefined;
         const fE = {
           left: fB * scale,
           top: f8 * scale,
@@ -28109,15 +28321,15 @@ var Chatbox = (0, pn.memo)(function ({
             fD >= 1 &&
               (0, wn.jsx)("span", {
                 style: {
-                  color: (2 === fD && publicChatMode?.colour) || "#0dc10d",
+                  color: stoneMode?.colour || "#0dc10d",
                 },
-                children: (2 === fD && publicChatMode?.label) || "On",
+                children: stoneMode?.label || "On",
               }),
           ],
         });
         // With the lobby's chat (client/net/lobbyChat.js) a click on a stone shows that stone's lines, and a click
-        // on the stone that is shown folds the chatbox, as the game's stones do; a right click on Public opens
-        // its modes. The stone that is shown is lit (inferred: the game draws another sprite for it).
+        // on the stone that is shown folds the chatbox, as the game's stones do; a right click on Public or Clan
+        // opens its modes. The stone that is shown is lit (inferred: the game draws another sprite for it).
         if (publicChatMode) {
           const view = CHAT_VIEW_TABS[fD];
           const shown = lobbyChat.tab === view;
@@ -28133,7 +28345,7 @@ var Chatbox = (0, pn.memo)(function ({
                 cursor: "pointer",
                 background: shown ? "rgba(255, 255, 255, 0.14)" : undefined,
               },
-              ...(2 === fD ? publicChatMenu : {}),
+              ...(2 === fD ? publicChatMenu : 5 === fD ? clanChatMenu : {}),
               onClick: () => (shown || !visible ? onToggle() : undefined, setLobbyChatTab(view)),
               children: fF,
             },
@@ -30440,6 +30652,11 @@ var EDGE_LABELS = {
 };
 var tLe = -0.5;
 function nLe(ez, eA, eB, eC, eD, eE, eG) {
+  return rayBoxDistance(ez, eA, eB, eC, eD, eE, eG) !== null;
+}
+// How far along the ray it enters the box (0 from inside it), or null if it misses: the nearer of two objects under
+// the cursor is the one the game picks.
+function rayBoxDistance(ez, eA, eB, eC, eD, eE, eG) {
   const { origin: origin, direction: direction } = ez;
   let eM = -Infinity;
   let eN = Infinity;
@@ -30449,7 +30666,7 @@ function nLe(ez, eA, eB, eC, eD, eE, eG) {
     eM = Math.max(eM, Math.min(eO, eQ));
     eN = Math.min(eN, Math.max(eO, eQ));
   } else if (origin.x < eA || origin.x > eD) {
-    return false;
+    return null;
   }
   if (direction.y !== 0) {
     const eR = (eB - origin.y) / direction.y;
@@ -30457,7 +30674,7 @@ function nLe(ez, eA, eB, eC, eD, eE, eG) {
     eM = Math.max(eM, Math.min(eR, eS));
     eN = Math.min(eN, Math.max(eR, eS));
   } else if (origin.y < eB || origin.y > eE) {
-    return false;
+    return null;
   }
   if (0 !== direction.z) {
     const eT = (eC - origin.z) / direction.z;
@@ -30465,13 +30682,40 @@ function nLe(ez, eA, eB, eC, eD, eE, eG) {
     eM = Math.max(eM, Math.min(eT, eU));
     eN = Math.min(eN, Math.max(eT, eU));
   } else if (origin.z < eC || origin.z > eG) {
-    return false;
+    return null;
   }
-  return eN >= Math.max(eM, 0);
+  return eN >= Math.max(eM, 0) ? Math.max(eM, 0) : null;
+}
+// A pickable object's box: its footprint as it is turned, from a little under the ground under it to the top of its
+// model (an encounter's own scene object, `height`) or 2 over it (a map object), and how far along the ray that is.
+function locRayDistance(ray, { location, locType, baseZ = 0, height = 2 }) {
+  const turned = location.rotation === 1 || location.rotation === 3;
+  const sizeX = turned ? locType.sizeY : locType.sizeX;
+  const sizeY = turned ? locType.sizeX : locType.sizeY;
+  return rayBoxDistance(ray, location.localX, location.localY, baseZ + tLe, location.localX + sizeX, location.localY + sizeY, baseZ + height);
+}
+// An encounter's own scene objects that it gives a menu (rendering.js, SceneObjectRenderer.menuObjects), in the
+// shape of a map object of `locs`: picked on any level, in a box over the ground under them (`baseZ`) as high as
+// their model (`height`). A map object stays one of level 0, picked over height 0. The nearest under the cursor wins.
+function sceneObjectLocs(scene) {
+  return (scene.getSceneObjectMenus?.() ?? []).map((object) => ({
+    location: { id: object.id, localX: object.x, localY: object.y, rotation: 0, level: object.level },
+    locType: { id: object.locId, name: object.name, actions: object.actions, sizeX: object.sizeX, sizeY: object.sizeY, isInteractive: true },
+    baseZ: object.baseZ,
+    height: object.height,
+    sceneObject: true,
+  }));
+}
+function pickableLocs(entityContext) {
+  const own = entityContext.sceneObjectLocs?.() ?? [];
+  const locs = entityContext.locs ?? [];
+  return own.length === 0 ? locs : [...own, ...locs];
 }
 function oLe(ez, eA, playerPosition) {
-  for (const { location: location, locType: locType } of eA) {
-    if (0 !== location.level) {
+  let nearest = null;
+  for (const loc of eA) {
+    const { location: location, locType: locType, sceneObject: sceneObject } = loc;
+    if (0 !== location.level && !sceneObject) {
       continue;
     }
     if (!locType.isInteractive) {
@@ -30490,7 +30734,8 @@ function oLe(ez, eA, playerPosition) {
       rotation2 === 1 || rotation2 === 3 ? locType.sizeY : locType.sizeX;
     const eK =
       1 === rotation2 || 3 === rotation2 ? locType.sizeX : locType.sizeY;
-    if (nLe(ez, localX2, localY2, tLe, localX2 + eI, localY2 + eK, 2)) {
+    const distance = locRayDistance(ez, loc);
+    if (distance !== null && (nearest === null || distance < nearest.distance)) {
       let coord = [localX2, localY2];
       if (eI > 1 || eK > 1) {
         if (Array.isArray(playerPosition) && playerPosition.length >= 2) {
@@ -30501,13 +30746,14 @@ function oLe(ez, eA, playerPosition) {
           coord = [localX2 + (eI >> 1), localY2 + (eK >> 1)];
         }
       }
-      return {
+      nearest = {
         locType: locType,
         coord: coord,
+        distance: distance,
       };
     }
   }
-  return null;
+  return nearest && { locType: nearest.locType, coord: nearest.coord };
 }
 function rLe(ez) {
   const eA = {
@@ -30681,13 +30927,14 @@ function rLe(ez) {
     }
     sLe(
       (function (eS, eT, eU, eV) {
-        if (!eU.locs || 0 === eU.locs.length) {
+        const locs = pickableLocs(eU);
+        if (0 === locs.length) {
           return [];
         }
-        const eW = [];
-        for (const eX of eU.locs) {
-          const { location: location, locType: locType } = eX;
-          if (location.level !== 0) {
+        const hits = [];
+        for (const eX of locs) {
+          const { location: location, locType: locType, sceneObject: sceneObject } = eX;
+          if (location.level !== 0 && !sceneObject) {
             continue;
           }
           if (!locType.isInteractive) {
@@ -30701,8 +30948,10 @@ function rLe(ez) {
           const f5 =
             1 === rotation3 || rotation3 === 3 ? locType.sizeX : locType.sizeY;
           let f6;
+          let distance = 0;
           if (eS) {
-            f6 = nLe(eS, localX3, localY3, tLe, localX3 + f4, localY3 + f5, 2);
+            distance = locRayDistance(eS, eX);
+            f6 = distance !== null;
           } else if (eT) {
             const [f7, f8] = eT;
             f6 =
@@ -30725,10 +30974,11 @@ function rLe(ez) {
                 f9 = [localX3 + (f4 >> 1), localY3 + (f5 >> 1)];
               }
             }
-            eW.push(...dLe(locType, f9, eV));
+            hits.push({ distance, entries: dLe(locType, f9, eV) });
           }
         }
-        return eW;
+        // Nearest first (a stable sort: equal ones as they were listed).
+        return hits.sort((a, b) => a.distance - b.distance).flatMap((hit) => hit.entries);
       })(eA.zpyrs(eE, null), tile, entityContext, onTileClick),
       eN,
       eO,
@@ -31061,6 +31311,10 @@ function cLe(ez, eA, eB, eC, eD, eE = false, actorId) {
       onClick: eG.Xglhi(eB, eO) ? () => eO(eB) : undefined,
       clickType: eG.Xglhi(eB, eO) ? "red" : undefined,
     });
+  }
+  // A party's options on Yama's throne (client/net/duoLink.js): Travel, Join.
+  for (const extra of duoNpcOptions(actorId)) {
+    eH.push({ action: extra.option, target: eM, targetColor: color, onClick: eB ? () => extra.onClick() : undefined, clickType: eB ? "red" : undefined });
   }
   eH.push({
     action: "Examine",
@@ -35524,6 +35778,7 @@ var Poe = {
   combat: "combat",
   skills: "skills",
   settings: "settings",
+  clanChat: "clanChat",
 };
 var RDe = (ez) => ({
   x: ez.x,
@@ -38238,6 +38493,8 @@ var SpellbookContent = ({
   onHomeTeleportCast: onHomeTeleportCast,
   onDeathChargeCast: onDeathChargeCast,
   onThrallCast: onThrallCast,
+  onVengeanceCast: onVengeanceCast,
+  onSpellbookSwapCast: onSpellbookSwapCast,
   onReplayCursorClick: onReplayCursorClick,
   runeContext: runeContext,
   armedSpell: eG = null,
@@ -38395,7 +38652,7 @@ var SpellbookContent = ({
   };
   const { bindTooltip: bindTooltip } = useTooltip();
   const f3 = usePanelContentScale();
-  const { bindContextMenu: bindContextMenu } = useContextMenu();
+  const { bindContextMenu: bindContextMenu, showContextMenu: showContextMenu } = useContextMenu();
   const f5 = SPELLBOOKS[ez];
   const [f6, f7] = (0, pn.useState)(null);
   const f8 = (0, pn.useRef)(null);
@@ -38468,6 +38725,8 @@ var SpellbookContent = ({
   fw.current = onDeathChargeCast;
   const thrallCastRef = (0, pn.useRef)(onThrallCast);
   thrallCastRef.current = onThrallCast;
+  const vengeanceCastRef = (0, pn.useRef)(onVengeanceCast);
+  vengeanceCastRef.current = onVengeanceCast;
   const fx = (0, pn.useRef)(ez);
   fx.current = ez;
   const fy = (0, pn.useRef)(runeContext);
@@ -38653,6 +38912,8 @@ var SpellbookContent = ({
               fw.current?.();
             } else if (fS.label.startsWith("Resurrect Greater ")) {
               thrallCastRef.current?.(fS.label);
+            } else if ("Vengeance" === fS.label) {
+              vengeanceCastRef.current?.();
             } else if ("home_teleport" === fS.icon) {
               fv.current?.();
             }
@@ -38839,12 +39100,34 @@ var SpellbookContent = ({
                 const fN = fi.has(fH.icon);
                 const fO = "home_teleport" === fH.icon;
                 const isThrall = fH.supported === true && fH.label.startsWith("Resurrect Greater ");
+                // Spellbook Swap: a menu of the three books (WIKI: its right-click options), left click or right.
+                const isSpellbookSwap = "Spellbook Swap" === fH.label && !!onSpellbookSwapCast;
                 const fP =
                   fO ||
                   "Mark of Darkness" === fH.label ||
                   "Death Charge" === fH.label ||
-                  isThrall;
+                  "Vengeance" === fH.label ||
+                  isThrall ||
+                  isSpellbookSwap;
                 const fQ = OPe(fH, runeContext);
+                const spellbookSwapMenu = isSpellbookSwap
+                  ? {
+                      entries: [
+                        ...[
+                          ["standard", "Standard"],
+                          ["ancient", "Ancient"],
+                          ["arceuus", "Arceuus"],
+                        ].map(([book, name]) => ({
+                          action: name,
+                          target: fH.label,
+                          onClick: fQ ? () => onSpellbookSwapCast(book) : undefined,
+                        })),
+                        {
+                          action: "Cancel",
+                        },
+                      ],
+                    }
+                  : null;
                 const fR = fQ
                   ? fO
                     ? onHomeTeleportCast
@@ -38854,7 +39137,11 @@ var SpellbookContent = ({
                         ? onDeathChargeCast
                         : isThrall && onThrallCast
                           ? () => onThrallCast(fH.label)
-                          : undefined
+                          : "Vengeance" === fH.label
+                            ? onVengeanceCast
+                            : isSpellbookSwap
+                              ? (fY) => fY && showContextMenu(spellbookSwapMenu, fY.clientX, fY.clientY)
+                              : undefined
                   : undefined;
                 const fS = f0.aRqgA(!fP, fQ) && "combat" === fH.category;
                 const fU = eG === fH.label;
@@ -38920,6 +39207,8 @@ var SpellbookContent = ({
                         onCast: fR,
                         onToggleHidden: () => onToggleHidden(ez, fH.icon),
                       })
+                    : spellbookSwapMenu
+                      ? spellbookSwapMenu
                     : fP
                       ? {
                           entries: [
@@ -38978,7 +39267,7 @@ var SpellbookContent = ({
                             );
                           }
                         } else {
-                          fR();
+                          fR(fY);
                           onReplayCursorClick?.(
                             fY.clientX,
                             fY.clientY,
@@ -39925,6 +40214,7 @@ var INFOBOX_ITEM_IDS = {
   saturatedHeart: 27641,
   antipoison: 2446,
   surgePotion: 30875,
+  prayerRegeneration: 30125,
 };
 var STAT_CONFIG = {
   attack: {
@@ -40093,6 +40383,21 @@ function selectInfoboxes(ez, eA) {
       sampledAtTick: ez.currentTick,
       tooltipTitle: "Antipoison",
       tooltipDetail: "Poison immunity (" + eX + " remaining)",
+    });
+  }
+  // The prayer regeneration potion: WIKI (Prayer regeneration potion), a dose restores 1 Prayer point every 12
+  // ticks for 8 minutes (client/engine/consumables.js).
+  const prayerRegenerationTicks = ez.prayerRegenerationTicksRemaining;
+  if (prayerRegenerationTicks > 0) {
+    const regenerationTime = dY(prayerRegenerationTicks);
+    eC.push({
+      id: "prayer-regeneration",
+      itemId: INFOBOX_ITEM_IDS.prayerRegeneration,
+      text: regenerationTime,
+      ticksRemaining: prayerRegenerationTicks,
+      sampledAtTick: ez.currentTick,
+      tooltipTitle: "Prayer regeneration",
+      tooltipDetail: "+1 Prayer every 12 ticks (" + regenerationTime + " remaining)",
     });
   }
   const surgePotionCooldownTicks2 = ez.combatTimers.surgePotionCooldownTicks;
@@ -44521,6 +44826,7 @@ var Minimap = (0, pn.forwardRef)(function (
     npcTypeLoader: npcTypeLoader,
     minimapNpcDotUrl: minimapNpcDotUrl,
     mapSquare: mapSquare,
+    floorLevel: floorLevel,
     initialCameraYaw: eI = 180,
     speedMultiplier: eK = 1,
     arenaBounds: arenaBounds,
@@ -45106,7 +45412,8 @@ var Minimap = (0, pn.forwardRef)(function (
         for (let gK = -0; gK <= vqe; gK++) {
           const gL = [];
           for (let gM = -0; gM <= vqe; gM++) {
-            const gN = await mapLoader.loadMapSquare(fR.x + gK, fR.y + gM);
+            // The encounter's floor plane (descriptor floorLevel), as the scene shifts it.
+            const gN = await mapLoader.loadMapSquare(fR.x + gK, fR.y + gM, undefined, { terrainMapSquare: fR, floorLevel });
             gL.push(gN);
           }
           gI.push(gL);
@@ -45121,7 +45428,7 @@ var Minimap = (0, pn.forwardRef)(function (
     return () => {
       gH = false;
     };
-  }, [mapLoader, fR.x, fR.y]);
+  }, [mapLoader, fR.x, fR.y, floorLevel]);
   const g5 = (0, pn.useMemo)(() => {
     if (!fF.some((gI) => gI.some((gK) => gK !== null))) {
       return null;
@@ -52108,6 +52415,8 @@ var GamePanel = Q$e(
     onMarkOfDarknessCast: onMarkOfDarknessCast,
     onDeathChargeCast: onDeathChargeCast,
     onThrallCast: onThrallCast,
+    onVengeanceCast: onVengeanceCast,
+    onSpellbookSwapCast: onSpellbookSwapCast,
     onHomeTeleportCast: onHomeTeleportCast,
     inventory: inventory,
     inventoryPreviewResetToken: inventoryPreviewResetToken,
@@ -52837,6 +53146,9 @@ var GamePanel = Q$e(
           return (0, wn.jsx)(SkillsContent, {
             stats: simulationState?.stats,
           });
+        // The site's clan (client/ui/clanPanel.js).
+        case "clanChat":
+          return (0, wn.jsx)(ClanPanel, {});
         case "spellbook":
           return (0, wn.jsx)(SpellbookContent, {
             spellbook: spellbook,
@@ -52846,6 +53158,8 @@ var GamePanel = Q$e(
             onMarkOfDarknessCast: onMarkOfDarknessCast,
             onDeathChargeCast: onDeathChargeCast,
             onThrallCast: onThrallCast,
+            onVengeanceCast: onVengeanceCast,
+            onSpellbookSwapCast: onSpellbookSwapCast,
             onHomeTeleportCast: onHomeTeleportCast,
             onReplayCursorClick: onReplayCursorClick,
             reorderMode: hi,
@@ -52918,6 +53232,8 @@ var GamePanel = Q$e(
             onEquipmentSlotClick: onEquipmentSlotClick,
             objTypeLoader: objTypeLoader,
           });
+        case "combatAchievements":
+          return (0, wn.jsx)(CombatAchievementsContent, {});
         case "settings":
           return (0, wn.jsx)(SettingsContent, {
             subTab: hs,
@@ -52963,6 +53279,13 @@ var GamePanel = Q$e(
           label: "Skills",
         },
         {
+          tab: "combatAchievements",
+          row: "top",
+          slot: 2,
+          icon: rae("tabs/combat_achievements.png"),
+          label: "Combat Achievements",
+        },
+        {
           tab: "inventory",
           row: "top",
           slot: 3,
@@ -52991,6 +53314,15 @@ var GamePanel = Q$e(
           icon: nxe.spellbook,
           label: "Spellbook",
           contextMenu: hW,
+        },
+        // OBS (the game's toplevel interface): Clan Chat is side stone 7, the first of the bottom row; RSPSApp/tsps
+        // client/game/keybindingTabs.ts lists the same order.
+        {
+          tab: "clanChat",
+          row: "bottom",
+          slot: 0,
+          icon: nxe.clanChat,
+          label: "Clan Chat",
         },
         {
           tab: "settings",
@@ -53318,7 +53650,9 @@ var GamePanel = Q$e(
             anchorX: "right",
             anchorY: "bottom",
           },
-          width: 237,
+          // One stone of 33 a 34 apart, as many as there are tabs (eight with Clan Chat): a fixed 237 held seven, and
+          // an eighth squeezed the buttons under the stones drawn beside them.
+          width: 34 * i0.length - 1,
           height: 36,
           scale: gY,
           onScaleChange: setScale,
@@ -53336,7 +53670,7 @@ var GamePanel = Q$e(
             },
             children: [
               (0, wn.jsx)(Tie, {
-                width: 237,
+                width: 34 * i0.length - 1,
                 height: 36,
                 sprites: i7,
               }),
@@ -53377,10 +53711,15 @@ var wBe = (0, pn.memo)(function (ez) {
     return (0, pn.useSyncExternalStore)(eB?.subscribe ?? MLe, eD);
   })();
   // The lobby's public chat (client/net/lobbyChat.js): its lines merged in by time and its input line; without it
-  // (signed out, out of the lobby) the game lines alone, as before.
+  // (signed out, out of the lobby) the game lines alone, as before. The combat achievements' own lines
+  // (client/combatAchievements/chat.js) are merged into the game lines first, by their tick.
   const lobbyChat = (0, pn.useSyncExternalStore)(subscribeLobbyChat, getLobbyChatSnapshot);
+  const combatAchievementsChat = (0, pn.useSyncExternalStore)(subscribeToCombatAchievementsChat, getCombatAchievementsChat);
   const [mergeLines] = (0, pn.useState)(() => createChatboxMerge());
-  const messages = (0, pn.useMemo)(() => chatboxTabLines(mergeLines(eA, lobbyChat.lines), lobbyChat.name ? lobbyChat.tab : "all"), [mergeLines, eA, lobbyChat.lines, lobbyChat.name, lobbyChat.tab]);
+  const messages = (0, pn.useMemo)(
+    () => chatboxTabLines(mergeLines(mergeCombatAchievementsChat(eA, combatAchievementsChat), lobbyChat.lines), lobbyChat.name ? lobbyChat.tab : "all"),
+    [mergeLines, eA, combatAchievementsChat, lobbyChat.lines, lobbyChat.name, lobbyChat.tab],
+  );
   return (0, wn.jsx)(Chatbox, {
     ...ez,
     messages: messages,
@@ -53977,8 +54316,8 @@ var ViewportEntityBridge = ({
           return;
         }
         if (!isLobby) {
-          const { locs: locs } = entityContext;
-          if (locs && locs.length > 0) {
+          const locs = pickableLocs(entityContext);
+          if (locs.length > 0) {
             const fc = (function (fd, fe) {
               const ff = oLe(fd, fe);
               if (ff) {
@@ -54389,6 +54728,8 @@ var Grid = (ez) => {
     onMarkOfDarknessCast: onMarkOfDarknessCast,
     onDeathChargeCast: onDeathChargeCast,
     onThrallCast: onThrallCast,
+    onVengeanceCast: onVengeanceCast,
+    onSpellbookSwapCast: onSpellbookSwapCast,
     onRunToggle: onRunToggle,
     onSpecialAttackToggle: onSpecialAttackToggle,
     onAttackStyleChange: onAttackStyleChange,
@@ -55642,6 +55983,7 @@ var Grid = (ez) => {
       npcId: lR,
       npcActorId: lQ,
       locs: m4,
+      sceneObjectLocs: () => sceneObjectLocs(lm),
       pickNpcs: lV,
       pickRemotePlayers: pickRemotePlayers,
       onFollowRemotePlayer: followRemotePlayer,
@@ -55661,6 +56003,7 @@ var Grid = (ez) => {
       lR,
       lQ,
       m4,
+      lm,
       lV,
       pickRemotePlayers,
       simulationState.attackTarget,
@@ -55785,8 +56128,9 @@ var Grid = (ez) => {
           return true;
         }
       }
-      if (m5.locs && m5.locs.length > 0) {
-        const nb = oLe(n4, m5.locs, simulationState.playerPosition);
+      const pickable = pickableLocs(m5);
+      if (pickable.length > 0) {
+        const nb = oLe(n4, pickable, simulationState.playerPosition);
         if (nb) {
           m8(nb.coord, n3, null);
           return true;
@@ -56450,6 +56794,7 @@ var Grid = (ez) => {
                           npcTypeLoader: npcTypeLoader,
                           minimapNpcDotUrl: minimapNpcDotUrl,
                           mapSquare: KFe(encounterKind),
+                          floorLevel: encounterRegistry.getDescriptorOfKindOrVariant(encounterKind)?.floorLevel,
                           speedMultiplier: gl,
                           arenaBounds: getArenaBounds(),
                           // The Rondache's special is the shield's (specialAttackDefinitions.js).
@@ -56683,6 +57028,8 @@ var Grid = (ez) => {
                           onMarkOfDarknessCast: onMarkOfDarknessCast,
                           onDeathChargeCast: onDeathChargeCast,
                           onThrallCast: onThrallCast,
+                          onVengeanceCast: onVengeanceCast,
+                          onSpellbookSwapCast: onSpellbookSwapCast,
                           onHomeTeleportCast:
                             encounterKind !== "lobby"
                               ? onReturnToLobby
@@ -56746,6 +57093,8 @@ var Grid = (ez) => {
                             runePouch:
                               simulationState.playerCombatSupplies.runePouch,
                             magicLevel: simulationState.stats.magic.current,
+                            // Vengeance's cooldown (client/engine/vengeance.js): its icon is greyed while it runs.
+                            vengeanceCooldownTicks: simulationState.combatTimers?.vengeanceCooldownTicks ?? 0,
                           },
                           objTypeLoader: objTypeLoader,
                           enumTypeLoader: enumTypeLoader,
