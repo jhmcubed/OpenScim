@@ -31,6 +31,7 @@ import { canFootprintStepInArena, getNpcPursuitMoves } from "../shared/npcMoveme
 import { buildNpcProjectileVisual, healNpc } from "../shared/npcHelpers.js";
 import { emitInfernoNpcAttack, emitInfernoVisual } from "../inferno/events.js";
 import { vardorvisCombatAchievements } from "./combatAchievements.js";
+import { vardorvisLoadouts } from "./loadouts.js";
 
 export const vardorvisKind = "vardorvis";
 export const vardorvisAwakenedKind = "vardorvis_awakened";
@@ -941,6 +942,8 @@ export const vardorvisDefinition = {
     fightStartCountdown: false,
     collision: { mode: "auto", seed: playerStart },
     victory: { eyebrow: "Triumphant", title: "VICTORY", narrative: "VARDORVIS DEFEATED", accent: "blood" },
+    // Its gear and inventory (loadouts.js), in both versions.
+    loadouts: vardorvisLoadouts,
     // The awakened fight is a variant kind (client/dt2/bosses.js, awakenedKind); both use the post-quest presets.
     variants: [
       { id: "post_quest", encounterKind: vardorvisKind, name: "Post-quest", subtitle: "700 hitpoints.", available: true, presetsKey: vardorvisKind },
