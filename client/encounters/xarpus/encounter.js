@@ -71,9 +71,6 @@ export class XarpusEncounter {
     this.context = null;
     this.tasks = [];
     this.pending = [];
-    // What a debug action shows: its context has no tickEvents, so it is shown on the next tick. Not enumerable:
-    // it is no state of the fight, and the determinism digests leave it out.
-    Object.defineProperty(this, "held", { value: [], writable: true, configurable: true, enumerable: false });
     // "waiting" (before the player steps onto the entrance row), "p1", "p2", "p3", "dead".
     this.phase = this.startPhase === "p1" ? "waiting" : "p2";
     this.startTick = null;
@@ -181,7 +178,8 @@ export class XarpusEncounter {
     return { id, range, position: [position[0], position[1]], delayCycles };
   }
   events(context) {
-    return context.tickEvents ?? { emit: (event) => this.held.push(event) };
+    // A debug action's context has no tickEvents: what it shows goes back to the engine as its gameEvents.
+    return context.tickEvents ?? { emit: (event) => this.commandEvents.push(event) };
   }
   message(context, text, color) {
     this.events(context).emit({ type: "game_message", kind: "game", segments: [color ? { text, color } : { text }] });
@@ -223,7 +221,6 @@ export class XarpusEncounter {
   resolveHazards(context) {
     this.now = context.tick;
     this.context = context;
-    for (const event of this.held.splice(0)) context.tickEvents.emit(event);
     // Where the player ended the last tick: what the spits, splashes, pools and the stare read (REC 3.1, 3.2, 4.3).
     this.tickStart = [...context.playerPos];
     this.runTasks(context);
@@ -458,6 +455,7 @@ export class XarpusEncounter {
     if (command?.encounter !== xarpusKind) return null;
     this.context = context;
     this.now = context.tick ?? this.now;
+    const gameEvents = (this.commandEvents = []);
     if (command.type === "phase2" && (this.phase === "waiting" || this.phase === "p1")) {
       if (this.phase === "waiting") this.phase = "p1";
       this.tasks = [];
@@ -471,7 +469,7 @@ export class XarpusEncounter {
       const boss = this.boss(context);
       if (boss) boss.vitals = { ...boss.vitals, hp: Math.max(1, Math.floor(this.p2Hp * p3Share)) };
     } else return null;
-    return { gameEvents: [] };
+    return { gameEvents };
   }
   getAutoMarkers() {
     const markers = [];
