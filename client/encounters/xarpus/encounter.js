@@ -71,6 +71,9 @@ export class XarpusEncounter {
     this.context = null;
     this.tasks = [];
     this.pending = [];
+    // What a debug action shows: its context has no tickEvents, so it is shown on the next tick. Not enumerable:
+    // it is no state of the fight, and the determinism digests leave it out.
+    Object.defineProperty(this, "held", { value: [], writable: true, configurable: true, enumerable: false });
     // "waiting" (before the player steps onto the entrance row), "p1", "p2", "p3", "dead".
     this.phase = this.startPhase === "p1" ? "waiting" : "p2";
     this.startTick = null;
@@ -171,17 +174,20 @@ export class XarpusEncounter {
     }
   }
   show(context, { animations = [], projectiles = [], graphics = [], xarpusSounds = [] }) {
-    if (animations.length || projectiles.length || graphics.length || xarpusSounds.length) emitInfernoVisual(context.tickEvents, { animations, projectiles, graphics, xarpusSounds });
+    if (animations.length || projectiles.length || graphics.length || xarpusSounds.length) emitInfernoVisual(this.events(context), { animations, projectiles, graphics, xarpusSounds });
   }
   sound(name, position, delayCycles = 0) {
     const [id, range] = sounds[name];
     return { id, range, position: [position[0], position[1]], delayCycles };
   }
+  events(context) {
+    return context.tickEvents ?? { emit: (event) => this.held.push(event) };
+  }
   message(context, text, color) {
-    context.tickEvents.emit({ type: "game_message", kind: "game", segments: [color ? { text, color } : { text }] });
+    this.events(context).emit({ type: "game_message", kind: "game", segments: [color ? { text, color } : { text }] });
   }
   say(context, actorId, overheadText) {
-    context.tickEvents.emit({ type: "overhead_text", anchor: { kind: "actor", actorId }, overheadText, overheadCycle: 5 });
+    this.events(context).emit({ type: "overhead_text", anchor: { kind: "actor", actorId }, overheadText, overheadCycle: 5 });
   }
   face(npc, tile) {
     npc.facing = facingToward(tile);
@@ -217,6 +223,7 @@ export class XarpusEncounter {
   resolveHazards(context) {
     this.now = context.tick;
     this.context = context;
+    for (const event of this.held.splice(0)) context.tickEvents.emit(event);
     // Where the player ended the last tick: what the spits, splashes, pools and the stare read (REC 3.1, 3.2, 4.3).
     this.tickStart = [...context.playerPos];
     this.runTasks(context);
