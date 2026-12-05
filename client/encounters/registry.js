@@ -57,7 +57,9 @@ import { buildSandboxDefinition } from "./sandbox/encounter.js";
 //                      answers the kind the recording is a fight of (or
 //                      null, not this encounter's); read(observation,
 //                      { kind, toLocal }) answers { takeover, notes? }, the
-//                      encounter's options.takeover. findRecordingTakeover
+//                      encounter's options.takeover (with playerStart
+//                      added: its getDefaultPlayerStart answers it, so a
+//                      restart begins there). findRecordingTakeover
 //                      answers from it
 // A definition is written beside its encounter, in the encounter.js of its
 // directory, and found here: see the list below.

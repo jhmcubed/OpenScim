@@ -150,7 +150,8 @@ export function takeOverRecording(recording, tick, { kind: askedKind } = {}) {
     observation,
     notes: [...player.notes, ...(encounter.notes ?? [])],
     config: {
-      encounterConfig: { kind, options: { takeover: encounter.takeover }, mechanics: {} },
+      // The player's tile goes with the encounter's state: a restart (the encounter's default start) begins there too.
+      encounterConfig: { kind, options: { takeover: { ...encounter.takeover, playerStart: player.startPosition } }, mechanics: {} },
       enableIntro: false,
       startPosition: player.startPosition,
       stats: player.stats,
