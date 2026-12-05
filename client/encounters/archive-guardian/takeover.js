@@ -25,10 +25,11 @@
 // blast still to come, and its Defence and Magic as each rise left them.
 //
 // A raid's Guardian has the hitpoints of its team (WIKI): a duo's are the solo figures the simulator has (OBS, its
-// header in encounter.js); a bigger team's shield, hitpoints and batteries are carried by what their bars show.
+// header in encounter.js); a bigger team's are scaled to them by its first shield (healthAt, below), and its
+// batteries by what their bars show.
 //
 // Not carried: the player's attacks in flight on it, a burst's poison and the run it took, the other players.
-import { RecordingError } from "../../engine/gameRecording.js";
+import { RecordingError, healHitsplatType } from "../../engine/gameRecording.js";
 
 const isOf = (who, forms) => who?.k === "npc" && forms.includes(who.id);
 const sameTile = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
@@ -93,8 +94,10 @@ export function readArchiveGuardianFight(recording, tick, rules, toLocal) {
         } else if (isOf(line.who, batteryForms) && line.who.id === ids.batteryDestroyed) battery(line.who).wrecked ??= line.t;
         break;
       case "npc_spawn":
-        if (isOf(line.who, [ids.vine])) fight.vines.set(line.who.i, { tile: tileOf(line.tile ?? line), born: line.t, gone: null });
-        else if (isOf(line.who, batteryForms)) battery(line.who, line.tile ?? line);
+        // OBS: a scene's reload sends every NPC in sight again: a vine is born once.
+        if (isOf(line.who, [ids.vine])) {
+          if (!fight.vines.has(line.who.i)) fight.vines.set(line.who.i, { tile: tileOf(line.tile ?? line), born: line.t, gone: null });
+        } else if (isOf(line.who, batteryForms)) battery(line.who, line.tile ?? line);
         break;
       case "npc_gone":
         if (isOf(line.who, [ids.vine]) && fight.vines.has(line.who.i)) fight.vines.get(line.who.i).gone ??= line.t;
@@ -110,8 +113,11 @@ export function readArchiveGuardianFight(recording, tick, rules, toLocal) {
         if (![mushroomLocs.growing, mushroomLocs.ripe, mushroomLocs.bursting].includes(line.id)) break;
         const tile = tileOf(line);
         const mushroom = mushroomOn(tile);
-        // OBS: each change of a mushroom is its object gone and the next one there, on the same tick.
-        if (line.id === mushroomLocs.growing) fight.mushrooms.push({ tile, born: line.t, ripe: null, burst: null, gone: null });
+        // OBS: each change of a mushroom is its object gone and the next one there, on the same tick; a scene's reload
+        // sends every object again.
+        if (line.id === mushroomLocs.growing) {
+          if (!mushroom || (mushroom.gone !== null && mushroom.gone !== line.t)) fight.mushrooms.push({ tile, born: line.t, ripe: null, burst: null, gone: null });
+        }
         else if (mushroom && (mushroom.gone === null || mushroom.gone === line.t)) {
           mushroom.gone = null;
           if (line.id === mushroomLocs.ripe) mushroom.ripe ??= line.t;
@@ -186,40 +192,59 @@ export function readArchiveGuardianTakeover(observation, { toLocal, recording },
   const team = fight.team.size + 1;
   if (team > 2) notes.push("hitpoints-scaled-to-solo");
 
-  // Its bars, as a share of the solo figures: the shield while it flies, its hitpoints grounded.
-  const ratio = (bar) => (bar ? bar[0] / bar[1] : 1);
-  const groundedTicks = [...fight.ticks].filter(([t, tickState]) => t <= at && tickState.bossId === rules.ids.grounded);
-  const healthBefore = (t) => {
-    const last = groundedTicks.filter(([tick]) => tick < t).at(-1);
-    return last ? Math.round(ratio(last[1].bar) * rules.groundedHitpoints) : rules.groundedHitpoints;
-  };
   const rises = fight.rises.filter(upTo);
   const lands = fight.lands.filter(upTo);
   const lastRise = rises.at(-1) ?? null;
   const lastLand = lands.at(-1) ?? null;
-  // Enraged: it rose before its time on the ground was out, or a Hyper Beam has been seen.
+  const upAt = (t) => Math.max(fight.fly ?? -Infinity, fight.rises.filter((rise) => rise <= t).at(-1) ?? -Infinity, fight.fightStart);
+  const up = upAt(at);
+
+  // Its shield and hitpoints, in the solo figures. The hitsplats on it while it flies are its shield's, on the ground
+  // its hitpoints' (OBS: those as it falls are 0). A team's shield is the hitsplats of its first flight, to the one
+  // that broke it (OBS: the breaking hit shows what was left): a duo's is the solo 550, and a bigger team's scales
+  // to it. Till then a bigger team's are what the bars show (OBS: a bar of width w shows 1 + (w - 1) x its share,
+  // rounded down), the bar on the ground taken only once it shows its hitpoints (OBS: empty, from the shield, for
+  // the first few ticks after it lands).
+  const formAt = (t) => fight.ticks.get(t)?.bossId;
+  const lost = (from, to, form) =>
+    fight.hits.filter(([t]) => t > from && t <= to && formAt(t) === form).reduce((sum, [, amount, type]) => sum + (type === healHitsplatType ? -amount : amount), 0);
+  const firstLand = fight.lands[0];
+  const teamShield = fight.fly !== null && firstLand !== undefined && firstLand <= at ? lost(fight.fly - 1, firstLand - 1, rules.ids.flying) : null;
+  const scale = teamShield ? rules.shieldHitpoints / teamShield : team <= 2 && fight.fly !== null ? 1 : null;
+  const fromBar = (bar, max) => (!bar ? max : bar[0] <= 0 ? 0 : bar[0] >= bar[1] ? max : Math.round((max * (bar[0] - 0.5)) / (bar[1] - 1)));
+  const healthAt = (t) => {
+    if (scale !== null) return Math.max(1, rules.groundedHitpoints - Math.round(scale * lost(fight.fightStart - 1, t, rules.ids.grounded)));
+    const last = [...fight.ticks].filter(([tick, each]) => tick <= t && each.bossId === rules.ids.grounded && each.bar?.[0] > 0).at(-1);
+    return last ? fromBar(last[1].bar, rules.groundedHitpoints) : rules.groundedHitpoints;
+  };
+  const shieldAt = (t) => {
+    if (scale !== null) return Math.max(0, rules.shieldHitpoints - Math.round(scale * lost(upAt(t) - 1, t, rules.ids.flying)));
+    return fromBar(fight.ticks.get(t)?.bar, rules.shieldHitpoints);
+  };
+  // Enraged: it rose before its time on the ground was out or under a third of its hitpoints, or a Hyper Beam has
+  // been seen.
   const enragedRise = rises.find((rise) => {
     const land = lands.filter((each) => each < rise).at(-1);
-    return land !== undefined && rise < land + rules.groundedTicks;
+    return land !== undefined && (rise < land + rules.groundedTicks || healthAt(rise - 1) < rules.groundedHitpoints * rules.enrageBelow);
   }) ?? null;
   const beams = fight.turns.filter(({ t, turn }) => upTo(t) && turn === "beam");
   const enraged = enragedRise !== null || beams.length > 0;
 
-  // Its form now: flying with its shield bar empty is a fall under way (enraged, it is down at once).
-  const up = Math.max(fight.fly ?? -Infinity, lastRise ?? -Infinity, fight.fightStart);
+  // Its form now: flying with its shield gone is a fall under way (enraged, it is down at once).
   let phase = state.bossId === rules.ids.grounded ? "grounded" : state.bossId === rules.ids.dormant ? "waking" : "flying";
   let fallsAt = null;
-  if (phase === "flying" && state.bar && state.bar[0] === 0) {
+  const broken = (t) => formAt(t) === rules.ids.flying && t > up && (scale !== null ? shieldAt(t) === 0 : fight.ticks.get(t)?.bar?.[0] === 0);
+  if (phase === "flying" && broken(at)) {
     if (enraged) phase = "grounded";
     else {
       phase = "falling";
       let broke = at;
-      while (broke - 1 > up && fight.ticks.get(broke - 1)?.bossId === rules.ids.flying && fight.ticks.get(broke - 1)?.bar?.[0] === 0) broke--;
+      while (broken(broke - 1)) broke--;
       fallsAt = broke + rules.fallTicks;
     }
   }
-  const health = phase === "grounded" ? Math.round(ratio(state.bar) * rules.groundedHitpoints) : healthBefore(at + 1);
-  const shield = phase === "flying" ? Math.round(ratio(state.bar) * rules.shieldHitpoints) : phase === "waking" ? rules.shieldHitpoints : 0;
+  const health = healthAt(at);
+  const shield = phase === "flying" ? shieldAt(at) : phase === "waking" ? rules.shieldHitpoints : 0;
   boss.hp = phase === "flying" || phase === "waking" ? shield : health;
 
   // Its clock.
@@ -275,13 +300,13 @@ export function readArchiveGuardianTakeover(observation, { toLocal, recording },
     const record = [...fight.batteries.values()].find((each) => sameTile(each.tile, position));
     if (record && upTo(record.died)) return { id, destroyedAt: rel(record.died) };
     const bar = record?.bars.filter(([t]) => t <= at).at(-1)?.[1];
-    return { id, hp: Math.max(1, Math.round(ratio(bar) * rules.batteryHitpoints)) };
+    return { id, hp: Math.max(1, fromBar(bar, rules.batteryHitpoints)) };
   });
 
   // Its Defence and Magic as each rise left them (WIKI, encounter.js rise).
   let defence = rules.baseDefence, magic = rules.baseMagic;
   for (const rise of rises) {
-    const taken = rules.groundedHitpoints - healthBefore(rise);
+    const taken = rules.groundedHitpoints - healthAt(rise - 1);
     defence = Math.max(rules.defenceFloor, Math.min(defence, Math.floor(rules.baseDefence - (rules.defenceLostPerHit * taken) / rules.groundedHitpoints)));
     magic = Math.floor(rules.baseMagic + (rules.magicGainedPerHit * taken) / rules.groundedHitpoints);
   }
