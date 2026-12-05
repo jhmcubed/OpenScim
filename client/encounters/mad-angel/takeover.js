@@ -259,7 +259,9 @@ export function readMadAngelTakeover(observation, { toLocal, recording }, rules)
   if (special?.name === "blast" && !special.ball && special.endsAt === Infinity) notes.push("ball-not-seen");
 
   // What the player has earned and not yet spent: a maximum hit for a perfect prayer against a strike, a sure hit for a
-  // cleave dodged to her side. Spent by his next attack on her.
+  // cleave dodged to her side. Spent by his next attack on her: for the strike, one begun on its own tick too (OBS 9
+  // public fights: 8 of 8 attacks begun on a perfectly prayed strike's tick hit their maximum, or the kill; the
+  // simulator judges the strike after the player's attack, so gives it to the attack after).
   const attackedSince = (t) => fight.meAttacks.some((tick) => tick > t && tick <= at && fight.ticks.get(tick)?.target?.i === fight.index);
   let maxHitEarned = false;
   let sideDodged = false;
@@ -268,7 +270,7 @@ export function readMadAngelTakeover(observation, { toLocal, recording }, rules)
     for (const after of turn.enraged ? rules.smite.strikesEnraged : [rules.smite.strikeTicks]) {
       const strike = turn.t + after;
       if (strike > at) continue;
-      if (magicOn(fight.ticks.get(strike)?.prayers) && !magicOn(fight.ticks.get(strike - 1)?.prayers) && !attackedSince(strike)) maxHitEarned = true;
+      if (magicOn(fight.ticks.get(strike)?.prayers) && !magicOn(fight.ticks.get(strike - 1)?.prayers) && !attackedSince(strike - 1)) maxHitEarned = true;
     }
   }
   for (const turn of fight.turns) {
