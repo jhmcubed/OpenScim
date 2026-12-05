@@ -206,6 +206,13 @@ export function readDoomRun(recording, tick, rules, toLocal) {
       d.fallingRocks.set(t, list);
     }
   }
+  // A turn whose sequence did not show (OBS: a throw as he surfaces, his emerging still playing): its rock or orb.
+  if (d) {
+    const has = (t, a) => d.anims.some((anim) => anim.t === t && anim.a === a);
+    for (const t of d.throws.keys()) if (!has(t, seqs.rockThrow)) d.anims.push({ t, a: seqs.rockThrow });
+    for (const { t, rock } of d.orbs) if (!rock && !has(t, seqs.orb) && !has(t, seqs.burrowAttack) && !has(t, seqs.burrowMove)) d.anims.push({ t, a: seqs.orb });
+    d.anims.sort((a, b) => a.t - b.t);
+  }
   return run;
 }
 
@@ -484,6 +491,10 @@ export function readDoomTakeover(observation, { toLocal, recording }, rules) {
   if (d.anims.some(({ t, a }) => t === T && a === rules.seqs.tongue)) pending.push("tongue");
   if (s.beamAt === T) pending.push("beam");
   if (s.cancelAt !== null && s.cancelAt >= T - 1) notes.push("punish");
+  // A throw a tick or two before: his melee charge, 2 ticks after it half the time (never with a shockwave), still to
+  // be drawn (the simulator's draw).
+  const waveOn = s.wave !== null;
+  const chargeMaybeAt = s.phase === "attacks" && !s.charge && !waveOn && s.lastThrow !== null && T - s.lastThrow < rules.chargeDelay ? rel(s.lastThrow + rules.chargeDelay) : null;
 
   const takeover = {
     begun: true,
@@ -498,6 +509,7 @@ export function readDoomTakeover(observation, { toLocal, recording }, rules) {
     attacksSinceWave: s.attacksSinceWave,
     shieldUsed: s.shieldUsed,
     charge: s.charge ? { firesAt: rel(s.charge.firesAt) } : null,
+    chargeMaybeAt,
     raiseAt: s.phase === "raising" ? rel(s.raiseAt + rules.shieldRaise) : null,
     // Surfaced from a burrow: the volatile earth comes up 6 ticks after (burrow.js), unless it has.
     earthAt: s.surfacedAt !== null && s.surfacedAt + rules.burrow.surfacedEarth > T ? rel(s.surfacedAt + rules.burrow.surfacedEarth) : null,

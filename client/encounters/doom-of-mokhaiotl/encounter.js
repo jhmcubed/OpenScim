@@ -236,6 +236,7 @@ class DoomEncounter {
     this.turnsSinceWave = taken.turnsSinceWave;
     this.attacksSinceWave = taken.attacksSinceWave;
     this.charge = taken.charge ? { ...taken.charge } : null;
+    if (taken.chargeMaybeAt !== null && this.random() < charge.chance) this.later(taken.chargeMaybeAt, (ctx) => this.startCharge(ctx));
     this.shield.used = taken.shieldUsed;
     if (taken.raiseAt !== null) this.later(Math.max(1, taken.raiseAt), (ctx) => this.shield.start(ctx));
     if (taken.shield) {
