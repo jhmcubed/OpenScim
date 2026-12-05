@@ -151,7 +151,8 @@ function checkColosseum(recording, T, taken, name) {
   } else if (takeover.phase === "intermission") {
     const due = minimusAt.find((t) => t > T);
     const already = minimusAt.some((t) => t <= T && t > (placements.filter((placement) => placement.t <= T).at(-1)?.t ?? -1));
-    count("minimus", (already ? minimus === start + 1 : minimus === due) && engine.encounter.offer?.wave === next?.wave, `${at}: game ${already ? "there" : due}, run ${minimus}, offer for ${engine.encounter.offer?.wave} (game's wave ${next?.wave})`);
+    // where the player left at the chest there is no next wave to hold the offer to: only Minimus is counted
+    count("minimus", (already ? minimus === start + 1 : minimus === due) && (next === undefined || engine.encounter.offer?.wave === next.wave), `${at}: game ${already ? "there" : due}, run ${minimus}, offer for ${engine.encounter.offer?.wave} (game's wave ${next?.wave})`);
   }
 }
 
