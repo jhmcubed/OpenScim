@@ -87,7 +87,11 @@ const hpOfBar = ([shown, width], maxHp) => (shown >= width ? maxHp : shown <= 0 
 const elementOf = (text) => (/fire/i.test(text) ? "fire" : "shadow");
 const pattern = defaultYamaAttackPattern;
 const maxHp = 2500; // YamaEncounter.js, resolveEncounterConfig: the boss's maxHp
-const p3Flares = { chargeTicks: 25, hp: 71 }; // the same: phase 3's flares
+const p3Flares = { chargeTicks: 25, hp: 71 }; // the same: phase 3's flares (OBS: off 25 ticks after they come, 3 of 3)
+// The slot that sees his hitpoints under 67 % of them (phase 1) or 34 % (phase 2) is an ordinary one; he says "Begone" on
+// the next (OBS: 53 transitions in the public kills; 4 went on from 1668 to 1674 and 3 from 835 to 838, none from 1678
+// or 850). The encounter's marks are two thirds and a third (phaseEndHp): a run plays on by them.
+const pastMarkSeen = (hp, phase) => hp * 100 < maxHp * (phase === "p1" ? 67 : 34);
 
 /** Whether a recording is a fight of Yama's: his name in it, or he is in it. */
 export function isYamaRecording(observation) {
@@ -427,7 +431,7 @@ function readAt(fight, T, observation) {
   const rel = (t) => (t === null || t === undefined ? null : t - T);
   const majority = majorityOf(fight, T);
   const base = {
-    majority: majority ?? "fire",
+    majority, // null until the glyphs are lit: the run's own
     boss: null,
     flamesLit: fight.throneSeq !== null && fight.throneSeq <= T,
     clockStartTick: null,
@@ -480,7 +484,7 @@ function readAt(fight, T, observation) {
   if (lightTick !== null && lightTick > T) pending.push({ tick: rel(lightTick), type: "glyphsLight" });
   // The mark: the last slot taken saw his hitpoints at it or under (he goes on the next one).
   const lastSlot = slots.seen.length > 0 ? first + (slots.seen.length - 1) * slotTicks : null;
-  const pastMark = lastSlot !== null && bossHpAt(fight, lastSlot) <= phaseEndHp(maxHp)[phase];
+  const pastMark = lastSlot !== null && pastMarkSeen(bossHpAt(fight, lastSlot), phase);
   // What his slots began that is still to come.
   let windup = null;
   slots.seen.forEach((slot, i) => {
