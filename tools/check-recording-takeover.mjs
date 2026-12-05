@@ -19,6 +19,13 @@
 //   placed   between a choice and its wave: the wave placed on the game's tick
 //   minimus  after a wave: Minimus there on the game's tick, with an offer for the game's next wave
 //   reinforcements  a wave's reinforcements on the game's tick and tiles, where the recording had them
+//
+// For the Maggot King, every 10th tick too (--every=N), played on for up to 20 ticks:
+//   turn     his first turn in the run (a spit, a slam or a screech) on the game's tick
+//   kind     its kind the game's (the rotation's style, or a slam), where both are attacks: whether the rotation
+//            ends is drawn where it may
+//   bile     the bile of a spit that had landed, on the floor on the game's tick (but where the player stood)
+// The game's turn comes later than the run's where he walks before a slam (the simulator slams on time).
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { installHooks } from "./determinism/node-hooks.mjs";
@@ -30,6 +37,8 @@ const { buildSimulationEngine } = await import("../client/engine/createSimulatio
 const { parseRecording } = await import("../client/engine/gameRecording.js");
 const { takeOverRecording, localTileOf } = await import("../client/engine/recordingTakeover.js");
 const { encounterRegistry } = await import("../client/encounters/registry.js");
+const { maggotKingTakeoverRules } = await import("../client/encounters/maggot-king/encounter.js");
+const { readMaggotKingFight } = await import("../client/encounters/maggot-king/takeover.js");
 
 const verbose = process.argv.includes("--verbose");
 const every = Number(process.argv.find((arg) => arg.startsWith("--every="))?.slice(8) ?? 10);
@@ -61,7 +70,8 @@ for (const file of files) {
   const sets = [...new Set(lines.filter((line) => line.e === "npc_spawn" && line.who?.id === ids.tendril).map((line) => line.t))];
   const meHits = lines.filter((line) => line.e === "hit" && line.who?.k === "me");
   const colosseum = lines.some((line) => line.e === "chat" && /Wave: \d+$/.test(String(line.text)));
-  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum ? every : 1) {
+  const maggotKing = lines.some((line) => line.e === "npc_spawn" && line.who?.id === maggotKingTakeoverRules.ids.king);
+  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing ? every : 1) {
     let taken;
     try {
       taken = takeOverRecording(recording, T);
@@ -71,6 +81,10 @@ for (const file of files) {
     }
     if (taken.kind === "colosseum") {
       checkColosseum(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind === "maggot_king") {
+      checkMaggotKing(recording, T, taken, name);
       continue;
     }
     const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
@@ -153,6 +167,42 @@ function checkColosseum(recording, T, taken, name) {
     const already = minimusAt.some((t) => t <= T && t > (placements.filter((placement) => placement.t <= T).at(-1)?.t ?? -1));
     // where the player left at the chest there is no next wave to hold the offer to: only Minimus is counted
     count("minimus", (already ? minimus === start + 1 : minimus === due) && (next === undefined || engine.encounter.offer?.wave === next.wave), `${at}: game ${already ? "there" : due}, run ${minimus}, offer for ${engine.encounter.offer?.wave} (game's wave ${next?.wave})`);
+  }
+}
+
+// The Maggot King taken over at T: his first turn in the run, and the bile under way, against what the game did.
+function checkMaggotKing(recording, T, taken, name) {
+  const rules = maggotKingTakeoverRules;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(rules.kind).mapSquare);
+  const ticks = new Map(recording.lines.filter((line) => line.e === "tick").map((line) => [line.t, line]));
+  const meAt = (t) => toLocal(ticks.get(t)?.me?.tile);
+  const fight = readMaggotKingFight(recording, recording.lastTick, rules, toLocal);
+  const takeover = taken.config.encounterConfig.options.takeover;
+  const start = taken.tick;
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const turns = ["range", "magic", "slam", "screech"];
+  let first = null;
+  const floorAt = new Map();
+  for (let n = 1; n <= 20 && start + n <= recording.lastTick; n++) {
+    engine.advanceTick(meAt(start + n) ?? engine.player().position);
+    const clips = engine.getLastTickEvents().filter((event) => event.type === "inferno_visual").flatMap((event) => event.animations)
+      .filter((animation) => animation.actorId === "maggot-king" && turns.includes(animation.clipId));
+    if (first === null && clips.length) first = { t: start + n, turn: clips[0].clipId };
+    floorAt.set(start + n, engine.getEncounterSnapshot().state);
+  }
+  const at = `${name} ${T}`;
+  const game = fight.turns.find((turn) => turn.t > start && turn.turn !== "death");
+  if (game && game.t <= start + 20) {
+    count("turn", first?.t === game.t, `${at}: game ${game.t} ${game.turn}, run ${first?.t} ${first?.turn}`);
+    if (first && game.turn !== "screech" && first.turn !== "screech") count("kind", first.turn === game.turn, `${at}: game ${game.turn}, run ${first.turn}`);
+  }
+  for (const bile of takeover.biles) {
+    const t = start + bile.landsAt;
+    const lying = floorAt.get(t)?.[bile.kind === "poison" ? "poisonBile" : "stickyBile"];
+    if (!lying) continue;
+    const stood = [meAt(t - 1), meAt(t)].filter(Boolean).map(String);
+    count("bile", bile.tiles.every((tile) => stood.includes(String(tile)) || lying.some((other) => String(other) === String(tile))), `${at}: ${bile.kind} on ${bile.tiles.join(" ")} at ${t}`);
   }
 }
 
