@@ -106,6 +106,18 @@
 //   tornado  his tornadoes coming and going on the game's ticks
 //   floor    the floor's pattern under way burning and clearing on the game's ticks, where his hitpoints stay in
 //            their third
+//
+// For the Doom of Mokhaiotl, every 10th tick too (--every=N), played on for up to 20 ticks within the delve taken
+// over, where he has surfaced (not past his death):
+//   turn     his next turn (an orb, a rock, the tongue, the shield raised, the earth's turn) on the game's tick, where
+//            he is at his attacks and no melee charge is under way or still to be drawn. Taken over on the tick of
+//            his turn for the earth, the run's comes a tick late: nothing of it shows till the earth comes up
+//   kind     and of the game's kind (which of them is the simulator's draw: takeover.js)
+//   wave     the shockwaves under way slamming and ending on the game's ticks
+//   eye      a burrow's next eye on the game's tick, and its surfacing (surface)
+//   shot     each orb in the air hitting the player on the game's tick
+//   rock     each rock in the air standing on the game's tick and tile
+//   larva    each larva's next step on the game's tick
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { installHooks } from "./determinism/node-hooks.mjs";
@@ -137,6 +149,8 @@ const { readPhosaniFight } = await import("../client/encounters/phosanis-nightma
 const { seqIds: phosaniSeqs } = await import("../client/encounters/phosanis-nightmare/ids.js");
 const { corruptedHunllefTakeoverRules } = await import("../client/encounters/corrupted-hunllef/encounter.js");
 const { readHunllefFight } = await import("../client/encounters/corrupted-hunllef/takeover.js");
+const { doomTakeoverRules } = await import("../client/encounters/doom-of-mokhaiotl/encounter.js");
+const { readDoomRun, replayDoomTurns } = await import("../client/encounters/doom-of-mokhaiotl/takeover.js");
 
 const verbose = process.argv.includes("--verbose");
 const every = Number(process.argv.find((arg) => arg.startsWith("--every="))?.slice(8) ?? 10);
@@ -177,7 +191,8 @@ for (const file of files) {
   const zulrah = lines.some((line) => zulrahTakeoverRules.ids.forms.includes(line.who?.id));
   const phosani = lines.some((line) => phosanisTakeoverRules.ids.boss.includes(line.who?.id));
   const hunllef = lines.some((line) => corruptedHunllefTakeoverRules.ids.boss.includes(line.who?.id));
-  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian || zulrah || phosani || hunllef ? every : 1) {
+  const doom = lines.some((line) => doomTakeoverRules.ids.forms.includes(line.who?.id));
+  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian || zulrah || phosani || hunllef || doom ? every : 1) {
     let taken;
     try {
       taken = takeOverRecording(recording, T);
@@ -223,6 +238,10 @@ for (const file of files) {
     }
     if (taken.kind === corruptedHunllefTakeoverRules.kind) {
       checkHunllef(recording, T, taken, name);
+      continue;
+    }
+    if (Object.values(doomTakeoverRules.kinds).includes(taken.kind)) {
+      checkDoom(recording, T, taken, name);
       continue;
     }
     const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
@@ -868,6 +887,100 @@ function checkHunllef(recording, T, taken, name) {
   if (within(burn) && steady(burn) && takeover.floor.some(({ state }) => state === "warning")) count("floor", run.burn === burn, `${at}: burns game ${burn}, run ${run.burn}`);
   const clear = fight.patterns.find(({ t, state }) => t > start && state === "warning")?.t;
   if (within(clear) && steady(clear) && takeover.floor.some(({ state }) => state === "damage")) count("floor", run.clear === clear, `${at}: clears game ${clear}, run ${run.clear}`);
+}
+
+// The Doom of Mokhaiotl taken over at T: his next turn, his shockwaves, a burrow's eyes and surfacing, what is in the
+// air landing, his larvae crawling, against what the game did.
+function checkDoom(recording, T, taken, name) {
+  const rules = doomTakeoverRules;
+  const takeover = taken.config.encounterConfig.options.takeover;
+  if (!takeover.begun) return;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
+  const start = taken.tick;
+  // The delve taken over, to the end of the window or the next delve.
+  let fight = readDoomRun(recording, Math.min(recording.lastTick, start + 20), rules, toLocal);
+  if (fight.delve?.delve !== takeover.delve || fight.delve.at > start) fight = readDoomRun(recording, fight.delve.at - 1, rules, toLocal);
+  const d = fight.delve;
+  const last = Math.min(recording.lastTick, start + 20, (d.dead ?? Infinity) - 1);
+  const atStart = readDoomRun(recording, start, rules, toLocal).delve;
+  const larvae = [...atStart.larvae.entries()].filter(([, { born, dead, gone }]) => born <= start && (dead === null || dead > start) && (gone === null || gone > start));
+  const larvaTiles = new Map(larvae.map(([i]) => [i, new Map()]));
+  for (const line of recording.lines) {
+    if (line.e !== "tick" || line.t <= start || line.t > last) continue;
+    for (const npc of line.npcs ?? []) if (larvaTiles.has(npc.who?.i) && npc.tile) larvaTiles.get(npc.who.i).set(line.t, String(toLocalOf(npc.tile)));
+  }
+  function toLocalOf(point) {
+    const square = rules.squares.find(({ x, y }) => point.x >= x * 64 && point.x < x * 64 + 64 && point.y >= y * 64 && point.y < y * 64 + 64);
+    return square ? [point.x - square.x * 64, point.y - square.y * 64] : toLocal(point);
+  }
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const encounter = engine.encounter;
+  const kindOfClip = { orb: "orb", rockThrow: "rock", tongue: "tongue" };
+  const run = { turns: [], slams: [], returns: [], eyes: [], surfaced: [], hits: new Set(), rocks: new Map(), steps: new Map() };
+  const larvaAt = (n) => engine.worldState.actors.get("doom-larva-" + n)?.position;
+  const larvaFrom = larvae.map((_, n) => String(larvaAt(n)));
+  let phase = encounter.phase;
+  let wave = encounter.shockwave.active !== null;
+  for (let n = 1; start + n <= last; n++) {
+    const t = start + n;
+    engine.advanceTick(fight.me.get(t) ?? engine.player().position);
+    const visuals = engine.getLastTickEvents().filter((event) => event.type === "inferno_visual");
+    for (const clip of visuals.flatMap((event) => event.animations ?? [])) {
+      if (clip.actorId !== "doom") continue;
+      if (kindOfClip[clip.clipId]) run.turns.push({ t, kind: kindOfClip[clip.clipId] });
+      if (clip.clipId === "areaSlam") run.slams.push(t);
+      if (clip.clipId === "areaReturn") run.returns.push(t);
+      if (clip.clipId === "emerge") run.surfaced.push(t);
+    }
+    if (visuals.some((event) => (event.graphics ?? []).some((graphic) => graphic.spotAnimId === rules.graphics.eye))) run.eyes.push(t);
+    if (phase === "attacks" && encounter.phase === "raising") run.turns.push({ t, kind: "shield" });
+    // Delves 1-4: his turn for the earth, which comes up the tick after (from delve 5 it comes as he surfaces).
+    if (!wave && encounter.shockwave.active !== null && !rules.delves[d.delve - 1].burrows) run.turns.push({ t: t - 1, kind: "earth" });
+    phase = encounter.phase;
+    wave = encounter.shockwave.active !== null;
+    for (const hit of engine.damageHistory.filter((hit) => hit.tick === n)) run.hits.add(t);
+    for (const key of encounter.rocks.standing) if (!run.rocks.has(key)) run.rocks.set(key, t);
+    larvae.forEach((_, index) => {
+      if (!run.steps.has(index) && String(larvaAt(index)) !== larvaFrom[index]) run.steps.set(index, t);
+    });
+  }
+  const at = `${name} ${T}`;
+  const within = (t) => t !== undefined && t !== null && t > start && t <= last;
+  const turns = replayDoomTurns(d, last, rules, rules.delves[d.delve - 1]).turns;
+  const game = turns.find(({ t }) => t > start);
+  if (takeover.phase === "attacks" && !takeover.charge && takeover.chargeMaybeAt === null && game && within(game.t)) {
+    const mine = run.turns[0];
+    count("turn", mine?.t === game.t, `${at}: game ${game.t} ${game.kind}, run ${mine?.t} ${mine?.kind}`);
+    if (mine?.t === game.t) count("kind", mine.kind === game.kind, `${at}: game ${game.kind}, run ${mine.kind}`);
+  }
+  if (takeover.shockwave?.active) {
+    const slam = d.anims.find(({ t, a }) => t > start && a === rules.seqs.areaSlam)?.t;
+    if (within(slam)) count("wave", run.slams[0] === slam, `${at}: slam game ${slam}, run ${run.slams[0]}`);
+    const end = d.anims.find(({ t, a }) => t > start && a === rules.seqs.areaReturn)?.t;
+    if (within(end)) count("wave", run.returns[0] === end, `${at}: ends game ${end}, run ${run.returns[0]}`);
+  }
+  if (takeover.burrow) {
+    const eye = d.eyes.find(({ t }) => t > start)?.t;
+    if (within(eye)) count("eye", run.eyes[0] === eye, `${at}: game ${eye}, run ${run.eyes[0]}`);
+    const surfaced = d.changes.find(({ t, from, to }) => t > start && from === rules.ids.burrowed && to === rules.ids.doom)?.t;
+    if (within(surfaced)) count("surface", run.surfaced[0] === surfaced, `${at}: game ${surfaced}, run ${run.surfaced[0]}`);
+  }
+  for (const { landsAt } of takeover.shots) {
+    const t = start + landsAt;
+    if (within(t)) count("shot", run.hits.has(t) === d.meHits.some((hit) => hit.t === t), `${at}: lands ${t}, game ${d.meHits.some((hit) => hit.t === t)}, run ${run.hits.has(t)}`);
+  }
+  const rocksLanding = [...takeover.landings.map(({ landAt }) => start + landAt), ...takeover.throws.map(({ burstAt }) => start + burstAt + 3)];
+  for (const t of rocksLanding) {
+    if (!within(t)) continue;
+    const standing = recording.lines.filter((line) => line.t === t && line.e === "obj" && line.id === rules.locs.rock).map((line) => String(toLocalOf(line)));
+    const ran = [...run.rocks].filter(([, when]) => when === t).map(([key]) => key);
+    count("rock", standing.some((key) => ran.includes(key)), `${at}: on ${t}, game ${standing.join(" ")}, run ${ran.join(" ")}`);
+  }
+  larvae.forEach(([i], index) => {
+    const first = [...larvaTiles.get(i)].find(([, tile]) => tile !== String(atStart.larvae.get(i).tile))?.[0];
+    if (within(first)) count("larva", run.steps.get(index) === first, `${at}: larva ${i}, game ${first}, run ${run.steps.get(index)}`);
+  });
 }
 
 for (const [name, { same, all, differ }] of Object.entries(totals)) {
