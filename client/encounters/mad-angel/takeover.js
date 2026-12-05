@@ -7,7 +7,8 @@
 // Tiles are the map square's (toLocal).
 //
 // What the recording shows and is read back (OBS, the lines of an Outside recording):
-//   her waking      her waking form (16307) and its sequence (3321), her fighting form (16305) three ticks on
+//   her waking      her waking form (16307) and its sequence (3321), her fighting form (16305) three ticks on (five
+//                   when she wakes again from her remains, in a trip)
 //   her turns       her swings (4589), her throws of the ball (14443), her sweeps (the draw of each side, calm or
 //                   enraged), her smites (4590, enraged 8543), her "...!" and her death
 //   the ball        each throw's projectile (4015) from her to its tile, landing as its end cycle says; bounced back
@@ -29,6 +30,10 @@
 // Not carried: the player's attacks in flight on her, a drain on her stats.
 import { RecordingError, healHitsplatType } from "../../engine/gameRecording.js";
 
+// OBS 9 public fights (outside.wiki, 12/05/2026): she is up 3 ticks after waking from sleep (6 of 6) but 5 after waking
+// again from her remains in a trip (3 of 3); her first swing the tick after, either way.
+const awakeFromRemainsTicks = 5;
+
 const isAngel = (who, rules) => who?.k === "npc" && rules.ids.forms.includes(who.id);
 const magicOn = (prayers) => (prayers ?? []).includes("PROTECT_FROM_MAGIC");
 
@@ -43,7 +48,7 @@ export function madAngelKindOf(observation, asked, rules) {
 // (OBS: in a trip she wakes again from her remains, 16308 to 16307, the same NPC), as is an Angel of another NPC
 // index: what came before it is dropped. (tools/check-recording-takeover.mjs reads the game's turns with it too.)
 export function readMadAngelFight(recording, tick, rules, toLocal) {
-  let turns, throws, landings, cleaves, hits, meAttacks, wake, awake, dead;
+  let turns, throws, landings, cleaves, hits, meAttacks, wake, wokeFrom, awake, dead;
   const ticks = new Map(); // tick -> { me, prayers, boss, bossId, bar, target }
   let index = null;
   let fightStart = recording.firstTick;
@@ -56,6 +61,7 @@ export function readMadAngelFight(recording, tick, rules, toLocal) {
     hits = []; // [tick, amount, type]
     meAttacks = []; // the ticks the player began an animation on her
     wake = null;
+    wokeFrom = null;
     awake = null;
     dead = null;
     fightStart = t;
@@ -77,6 +83,7 @@ export function readMadAngelFight(recording, tick, rules, toLocal) {
         if (angel && line.who.id === rules.ids.waking && line.from !== rules.ids.waking) {
           reset(line.t);
           wake = line.t;
+          wokeFrom = line.from;
         } else if (angel && line.who.id === rules.ids.angel && line.from === rules.ids.waking) awake = line.t;
         break;
       case "death":
@@ -130,7 +137,7 @@ export function readMadAngelFight(recording, tick, rules, toLocal) {
     }
   }
   turns.sort((a, b) => a.t - b.t);
-  return { turns, throws, landings, cleaves, hits, meAttacks, wake, awake, dead, index, fightStart, ticks, lastTick };
+  return { turns, throws, landings, cleaves, hits, meAttacks, wake, wokeFrom, awake, dead, index, fightStart, ticks, lastTick };
 }
 
 /** The encounter's options.takeover for the run that takes over at the observed tick, and the tick it begins at; see the header. */
@@ -172,8 +179,12 @@ export function readMadAngelTakeover(observation, { toLocal, recording }, rules)
   if (state.bar && Math.abs(1 + Math.floor(((state.bar[1] - 1) * hp) / rules.maxHp) - state.bar[0]) > 1) notes.push("boss-hitpoints-differ-from-bar");
 
   // Her turns so far, as the simulator takes them (encounter.js, bossTurn): the next one, her round, a special under way.
-  const awakeAt = fight.wake !== null ? fight.wake + rules.awakeAfterTicks : fight.fightStart;
-  let nextAt = fight.wake !== null ? fight.wake + rules.firstAttackAfterTicks : fight.fightStart + 1;
+  // Up as the recording has it, or as she will be: her first swing the tick after.
+  const awakeAt =
+    fight.wake === null ? fight.fightStart
+    : fight.awake !== null && fight.awake <= at ? fight.awake
+    : fight.wake + (fight.wokeFrom === rules.ids.remains ? awakeFromRemainsTicks : rules.awakeAfterTicks);
+  let nextAt = awakeAt + rules.firstAttackAfterTicks - rules.awakeAfterTicks;
   let standards = 0;
   let used = []; // the specials of her round so far
   let lastSpecial = null;
@@ -296,6 +307,7 @@ export function readMadAngelTakeover(observation, { toLocal, recording }, rules)
       boss: { position: state.boss, hp },
       phase,
       wakeAt: rel(fight.wake ?? fight.fightStart - rules.awakeAfterTicks),
+      awakeAt: rel(awakeAt),
       nextAt: rel(nextAt),
       standards,
       round,
