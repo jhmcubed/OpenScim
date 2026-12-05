@@ -222,9 +222,12 @@ export class ColosseumEncounter {
     this.startModifiers = seeds?.modifiers ? readModifierSelection(seeds.modifiers) : null;
     // A taken over run begins as it was recorded; a practice restart of it
     // (its seeds carry modifiers) restarts the wave being fought, as any run's.
-    this.restoring = Boolean(this.takeover) && !seeds?.modifiers;
-    this.recordedSpawns = null;
-    this.recordedReinforcements = null;
+    // Only a taken over run has these, so a run's state is as it was without.
+    if (this.takeover) {
+      this.restoring = !seeds?.modifiers;
+      this.recordedSpawns = null;
+      this.recordedReinforcements = null;
+    }
     this.outcome = { phase: "active" };
     this.nextActorId = 0;
     // The monsters in the world, alive or dying: actor id to its kind.
@@ -661,8 +664,8 @@ export class ColosseumEncounter {
     // OBS: the line, and that it is red.
     context.tickEvents.emit({ type: "game_message", kind: "game", segments: [{ text: `Wave: ${this.wave}`, color: solMessageColors.red }] });
     // A taken over wave's are where the recording had them, Dynamic Duo's pairs among them.
-    const recorded = this.recordedSpawns;
-    this.recordedSpawns = null;
+    const recorded = this.recordedSpawns ?? null;
+    if (recorded) this.recordedSpawns = null;
     const spawns = recorded ?? buildWaveSpawns(this.encounterSeed, this.wave, this.playerTileBeforePlacing ?? context.playerPos, this.modifiers, { south: this.practiceSouth });
     for (const spawn of spawns) {
       this.placeMonster(spawn, context);
@@ -696,8 +699,8 @@ export class ColosseumEncounter {
     }
   }
   placeReinforcements(context) {
-    const recorded = this.recordedReinforcements;
-    this.recordedReinforcements = null;
+    const recorded = this.recordedReinforcements ?? null;
+    if (recorded) this.recordedReinforcements = null;
     this.reinforcementIds = (recorded ?? buildReinforcementSpawns(this.encounterSeed, this.wave, context.playerPos)).map((spawn) => this.placeMonster(spawn, context));
     this.reinforcementsPlacedTick = context.tick;
     this.reinforcementTick = null;
