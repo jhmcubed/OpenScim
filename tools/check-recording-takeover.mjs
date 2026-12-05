@@ -26,6 +26,13 @@
 //            ends is drawn where it may
 //   bile     the bile of a spit that had landed, on the floor on the game's tick (but where the player stood)
 // The game's turn comes later than the run's where he walks before a slam (the simulator slams on time).
+//
+// For Araxxor, every 10th tick too (--every=N), played on for up to 20 ticks:
+//   attack   his first attack in the run on the game's tick
+//   kind     its kind the game's: his special, his cleave, his melee or his magic and ranged (which of the two is
+//            the player's defence's, as the run has the player)
+//   hatch    the next egg hatching on the game's tick
+//   araxyte  each araxyte's first attack in the run no sooner than the game's (it may walk longer in the run)
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { installHooks } from "./determinism/node-hooks.mjs";
@@ -39,6 +46,8 @@ const { takeOverRecording, localTileOf } = await import("../client/engine/record
 const { encounterRegistry } = await import("../client/encounters/registry.js");
 const { maggotKingTakeoverRules } = await import("../client/encounters/maggot-king/encounter.js");
 const { readMaggotKingFight } = await import("../client/encounters/maggot-king/takeover.js");
+const { araxxorTakeoverRules } = await import("../client/encounters/araxxor/encounter.js");
+const { readAraxxorFight } = await import("../client/encounters/araxxor/takeover.js");
 
 const verbose = process.argv.includes("--verbose");
 const every = Number(process.argv.find((arg) => arg.startsWith("--every="))?.slice(8) ?? 10);
@@ -71,7 +80,8 @@ for (const file of files) {
   const meHits = lines.filter((line) => line.e === "hit" && line.who?.k === "me");
   const colosseum = lines.some((line) => line.e === "chat" && /Wave: \d+$/.test(String(line.text)));
   const maggotKing = lines.some((line) => line.e === "npc_spawn" && line.who?.id === maggotKingTakeoverRules.ids.king);
-  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing ? every : 1) {
+  const araxxor = lines.some((line) => line.e === "npc_spawn" && line.who?.id === araxxorTakeoverRules.ids.boss);
+  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor ? every : 1) {
     let taken;
     try {
       taken = takeOverRecording(recording, T);
@@ -85,6 +95,10 @@ for (const file of files) {
     }
     if (taken.kind === "maggot_king") {
       checkMaggotKing(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind === "araxxor") {
+      checkAraxxor(recording, T, taken, name);
       continue;
     }
     const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
@@ -202,6 +216,48 @@ function checkMaggotKing(recording, T, taken, name) {
     if (!lying) continue;
     const stood = [meAt(t - 1), meAt(t)].filter(Boolean).map(String);
     count("bile", bile.tiles.every((tile) => stood.includes(String(tile)) || lying.some((other) => String(other) === String(tile))), `${at}: ${bile.kind} on ${bile.tiles.join(" ")} at ${t}`);
+  }
+}
+
+// Araxxor taken over at T: his first attack and the next hatch in the run, and the araxytes' first attacks,
+// against what the game did.
+function checkAraxxor(recording, T, taken, name) {
+  const rules = araxxorTakeoverRules;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(rules.kind).mapSquare);
+  const ticks = new Map(recording.lines.filter((line) => line.e === "tick").map((line) => [line.t, line]));
+  const meAt = (t) => toLocal(ticks.get(t)?.me?.tile);
+  const fight = readAraxxorFight(recording, recording.lastTick, rules, toLocal);
+  const takeover = taken.config.encounterConfig.options.takeover;
+  const start = taken.tick;
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const kindOf = (turn) => (rules.specials.includes(turn) ? "special" : turn === "magic" || turn === "ranged" || turn === "range" ? "distant" : turn === "attack" ? "melee" : turn);
+  const clips = new Set(["attack", "magic", "ranged", "range", "cleave", ...rules.specials]);
+  let first = null, hatch = null;
+  const araxyteFirst = new Map();
+  const last = Math.min(recording.lastTick, fight.death ?? Infinity);
+  for (let n = 1; n <= 20 && start + n <= last; n++) {
+    engine.advanceTick(meAt(start + n) ?? engine.player().position);
+    for (const { actorId, clipId } of engine.getLastTickEvents().filter((event) => event.type === "inferno_visual").flatMap((event) => event.animations)) {
+      if (actorId === "araxxor" && clips.has(clipId) && first === null) first = { t: start + n, kind: kindOf(clipId) };
+      if (actorId.startsWith("araxyte-") && clipId === "hatch" && hatch === null) hatch = start + n;
+      if (actorId.startsWith("araxyte-") && clipId === "attack" && !araxyteFirst.has(actorId)) araxyteFirst.set(actorId, start + n);
+    }
+  }
+  const at = `${name} ${T}`;
+  const game = fight.turns.find((turn) => turn.t > start && turn.t <= last);
+  if (game && game.t <= start + 20 && (fight.enrage === null || start >= fight.enrage || game.t < fight.enrage)) {
+    count("attack", first?.t === game.t, `${at}: game ${game.t} ${game.turn}, run ${first?.t} ${first?.kind}`);
+    if (first) count("kind", first.kind === kindOf(game.turn), `${at}: game ${game.turn}, run ${first.kind}`);
+  }
+  const hatched = fight.hatches.find((t) => t > start);
+  if (hatched !== undefined && hatched <= Math.min(start + 20, last - 1)) count("hatch", hatch === hatched, `${at}: game ${hatched}, run ${hatch}`);
+  for (const araxyte of takeover.araxytes) {
+    if (araxyte.type === "ruptura") continue;
+    const real = [...fight.araxytes.values()].find((other) => other.index === araxyte.index && other.hatchTick === start + araxyte.hatchTick);
+    const gameFirst = real?.attacks.find((t) => t > start);
+    const runFirst = araxyteFirst.get("araxyte-" + araxyte.index);
+    if (gameFirst !== undefined && gameFirst <= start + 20 && runFirst !== undefined) count("araxyte", runFirst >= gameFirst, `${at}: ${araxyte.type} game ${gameFirst}, run ${runFirst}`);
   }
 }
 
