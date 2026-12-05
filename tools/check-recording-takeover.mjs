@@ -33,6 +33,13 @@
 //            the player's defence's, as the run has the player)
 //   hatch    the next egg hatching on the game's tick
 //   araxyte  each araxyte's first attack in the run no sooner than the game's (it may walk longer in the run)
+//
+// For the Leviathan, every 10th tick too (--every=N), played on for up to 20 ticks:
+//   turn     its first orb or bite in the run on the game's tick (not counted where a stun, a special or the enrage
+//            comes first in the game), and an orb's flight the game's
+//   roar     the next rocks of a roar (or an enraged wave) on the game's tick, where no stun comes first
+//   strike   each of the lightning's strikes in the run on the game's sector
+//   pathfinder, tornado  each one's tile in the run the game's, tick by tick
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { installHooks } from "./determinism/node-hooks.mjs";
@@ -48,6 +55,9 @@ const { maggotKingTakeoverRules } = await import("../client/encounters/maggot-ki
 const { readMaggotKingFight } = await import("../client/encounters/maggot-king/takeover.js");
 const { araxxorTakeoverRules } = await import("../client/encounters/araxxor/encounter.js");
 const { readAraxxorFight } = await import("../client/encounters/araxxor/takeover.js");
+const { leviathanTakeoverRules } = await import("../client/encounters/leviathan/encounter.js");
+const { readLeviathanFight } = await import("../client/encounters/leviathan/takeover.js");
+const { lightningSectors } = await import("../client/encounters/leviathan/geometry.js");
 
 const verbose = process.argv.includes("--verbose");
 const every = Number(process.argv.find((arg) => arg.startsWith("--every="))?.slice(8) ?? 10);
@@ -81,7 +91,8 @@ for (const file of files) {
   const colosseum = lines.some((line) => line.e === "chat" && /Wave: \d+$/.test(String(line.text)));
   const maggotKing = lines.some((line) => line.e === "npc_spawn" && line.who?.id === maggotKingTakeoverRules.ids.king);
   const araxxor = lines.some((line) => line.e === "npc_spawn" && line.who?.id === araxxorTakeoverRules.ids.boss);
-  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor ? every : 1) {
+  const leviathan = lines.some((line) => line.e === "npc_spawn" && line.who?.id === leviathanTakeoverRules.ids.boss);
+  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan ? every : 1) {
     let taken;
     try {
       taken = takeOverRecording(recording, T);
@@ -99,6 +110,10 @@ for (const file of files) {
     }
     if (taken.kind === "araxxor") {
       checkAraxxor(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind in leviathanTakeoverRules.kinds) {
+      checkLeviathan(recording, T, taken, name);
       continue;
     }
     const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
@@ -259,6 +274,53 @@ function checkAraxxor(recording, T, taken, name) {
     const runFirst = araxyteFirst.get("araxyte-" + araxyte.index);
     if (gameFirst !== undefined && gameFirst <= start + 20 && runFirst !== undefined) count("araxyte", runFirst >= gameFirst, `${at}: ${araxyte.type} game ${gameFirst}, run ${runFirst}`);
   }
+}
+
+// The Leviathan taken over at T: its first turn in the run, its next rocks, the lightning's strikes, the pathfinder's
+// and the tornado's tiles, against what the game did.
+function checkLeviathan(recording, T, taken, name) {
+  const rules = leviathanTakeoverRules;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
+  const ticks = new Map(recording.lines.filter((line) => line.e === "tick").map((line) => [line.t, line]));
+  const meAt = (t) => toLocal(ticks.get(t)?.me?.tile);
+  const npcAt = (t, id) => toLocal(ticks.get(t)?.npcs?.find((npc) => npc.who?.id === id)?.tile);
+  const fight = readLeviathanFight(recording, recording.lastTick, rules, toLocal);
+  const lit = (tiles) => {
+    const set = new Set(tiles.map(String));
+    const shared = lightningSectors.map((sector) => sector.filter((tile) => set.has(String(tile))).length);
+    return shared.indexOf(Math.max(...shared));
+  };
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const run = { turn: null, roar: null, strikes: new Map() };
+  const last = Math.min(recording.lastTick, fight.death ?? Infinity);
+  const at = `${name} ${T}`;
+  for (let n = 1; n <= 20 && T + n < last; n++) {
+    engine.advanceTick(meAt(T + n) ?? engine.player().position);
+    const events = engine.getLastTickEvents();
+    const turn = events.find((event) => event.type === "zuk_attack" && event.sourceId === "leviathan");
+    if (turn && run.turn === null) run.turn = { t: T + n, flight: turn.attack === "leviathan_bite" ? null : turn.impactTick - turn.launchTick };
+    const graphics = events.filter((event) => event.type === "inferno_visual").flatMap((event) => event.graphics);
+    if (run.roar === null && graphics.some((g) => rules.spots.falling.includes(g.spotAnimId))) run.roar = T + n;
+    const struck = graphics.filter((g) => g.spotAnimId === rules.spots.lightningGround).map((g) => g.target.position);
+    const gameStruck = fight.strikes.get(T + n);
+    if (struck.length && gameStruck) count("strike", lit(struck) === lit(gameStruck), `${at}+${n}: game ${lit(gameStruck)}, run ${lit(struck)}`);
+    for (const [label, id, actorId] of [["pathfinder", rules.ids.pathfinder, "abyssal-pathfinder"], ["tornado", rules.ids.tornado, "leviathan-tornado"]]) {
+      const game = npcAt(T + n, id), mine = engine.worldState.actors.get(actorId)?.position;
+      if (game && mine) count(label, String(game) === String(mine), `${at}+${n}: game ${game}, run ${mine}`);
+    }
+  }
+  // What comes first in the game that the run does not do of itself: a stun, a special, the enrage.
+  const enrage = fight.enrageSaid === null ? Infinity : fight.enrageSaid - rules.pathfinderTicks;
+  const held = Math.min(fight.stuns.find((t) => t > T) ?? Infinity, fight.specials.find(([t]) => t > T)?.[0] ?? Infinity, enrage > T ? enrage - 1 : Infinity);
+  const game = [...fight.orbs.filter((orb) => orb.t !== null && orb.t > T).map((orb) => ({ t: orb.t, flight: orb.lands - orb.t })), ...fight.bites.filter((t) => t > T).map((t) => ({ t, flight: null }))].sort((a, b) => a.t - b.t)[0];
+  if (game && game.t <= Math.min(T + 20, last - 1) && game.t < held) {
+    count("turn", run.turn?.t === game.t, `${at}: game ${game.t}, run ${run.turn?.t}`);
+    if (run.turn?.t === game.t && game.flight !== null && run.turn.flight !== null) count("flight", run.turn.flight === game.flight, `${at}: game ${game.flight}, run ${run.turn.flight}`);
+  }
+  const rock = fight.rocks.find(({ t }) => t > T)?.t;
+  if (rock !== undefined && rock <= Math.min(T + 20, last - 1) && rock < (fight.stuns.find((t) => t > T) ?? Infinity) && (rock < enrage || T >= enrage))
+    count("roar", run.roar === rock, `${at}: game ${rock}, run ${run.roar}`);
 }
 
 for (const [name, { same, all, differ }] of Object.entries(totals)) {
