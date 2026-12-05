@@ -22,7 +22,7 @@ import {
   meleeTile, sizes, feedingTile, combatTile, centre, chebyshev, sameTile, key, onFloor, underBoss, offBoss, floorTiles, hardPrePools,
   poolRotation, startHp, healPerOrb, exhumes, exhumeEvery, exhumeTiming, hudMax, orb, orbHealTicks, prePoolTicks, p2StartOrbs, p2StartHp,
   firstSpitTicks, spitEvery, spit, spitTicks, splatter, splatterTicks, twoSplattersChance, damage, poolHitTicks, poisonSeverity, p3Share,
-  firstStareTicks, stareEvery, quadrants, stareFace, inQuadrant, quadrantOf, retaliateCycles, retaliateHitTicks, deathTicks,
+  firstStareTicks, stareEvery, quadrants, stareFacing, inQuadrant, quadrantOf, retaliateCycles, retaliateHitTicks, deathTicks,
 } from "./ids.js";
 import { xarpusLoadouts } from "./loadouts.js";
 import { xarpusCombatAchievements } from "./combatAchievements.js";
@@ -400,7 +400,7 @@ export class XarpusEncounter {
   stareAt(context, quadrant) {
     this.stare = quadrant;
     const boss = this.boss(context);
-    if (boss) this.face(boss, stareFace[quadrant]);
+    if (boss) boss.facing = stareFacing[quadrant];
   }
   // REC 4.3 (43/43 normal, 15/15 hard): an attack begun from a tile of the quadrant he stares at is answered on
   // the same tick; the others never are.

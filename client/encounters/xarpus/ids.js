@@ -165,18 +165,26 @@ export const damage = {
   entry: { splash: [1, 4], pool: [1, 4], retaliate: [25, 40], guano: [0, 2] },
 };
 export const poolHitTicks = 2; // REC 3.4 (11/13): a tick ended on a pool is hit 2 ticks later
-// REC 3.4: the first hit poisons; "a small hit every 30 ticks", its damage UNVERIFIED (the specification's 3). The
-// engine's poison of 15 hits 3 and then less (inferred).
-export const poisonSeverity = { normal: 15, hard: 15, entry: 10 };
+// REC 3.4: the first hit poisons, and every acid hit poisons again. OBS (an Outside recording of a normal-mode trio,
+// outside.wiki, 12/05/2026): the recorder's pulses, every 30 ticks, were 3 while the acid kept hitting, then one 3
+// after the last acid hit and 2 after that. On the engine's poison (a pulse hits severity / 5 rounded up, and the
+// severity falls by one a pulse; each poisoning sets it back) only a severity of 11 gives that. Hard's and Entry's
+// UNVERIFIED (Hard as normal, inferred).
+export const poisonSeverity = { normal: 11, hard: 11, entry: 10 };
 
 // --- phase 3: the screech and the stare (REC 4) ---------------------------------------------------------------
 
 export const p3Share = 1 / 3; // REC 4.1 (44/44): on a pick slot at a third of his phase-2 hitpoints, not the wiki's 25%
 export const firstStareTicks = 8; // REC 4.2 (9/9): the first stare 8 ticks after the screech,
-export const stareEvery = 8; // then a new direction every 8, never the same twice in a row (the choice UNVERIFIED)
+export const stareEvery = 8; // then a new direction every 8, never the same twice in a row. OBS (a normal-mode trio,
+// 19 stares, 12/05/2026): every 8 (19/19), never twice the same, to any of the other three (diagonals too: SE 6, SW 5,
+// NW 4, NE 4): random among them, as far as one kill shows
 export const quadrants = ["NW", "NE", "SW", "SE"];
 // REC 4.2: the tiles he faces, his south-west tile plus or minus 20.
 export const stareFace = { NW: [12, 53], NE: [52, 53], SW: [12, 13], SE: [52, 13] };
+// OBS (the same recording, 19 stares): his facing, in 2048ths, as each stare settles: the game's own values, which
+// the angle toward those tiles rounds one off for two of them (736 and 1824).
+export const stareFacing = { NW: 735, NE: 1280, SW: 256, SE: 1825 };
 // REC 4.2: the quadrants are 8 x 8, from the floor's corner to the centre lines inclusive: the centre's row and
 // column belong to both neighbours (5 retaliations seen from them).
 export function inQuadrant(quadrant, [x, y]) {

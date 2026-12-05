@@ -60,12 +60,9 @@ const where = (ticks, test) => ticks.flatMap((tick, n) => (tick && test(tick, n)
 // attack begun from it is answered with "retaliates with a powerful attack!" the same tick.
 {
   const { ticks } = await ticksOf("stare-retaliate");
-  // Facing in 2048ths: 0 south, 512 west, 1024 north, 1536 east; each quadrant's corner lies between its two.
-  const between = { SW: [0, 512], NW: [512, 1024], NE: [1024, 1536], SE: [1536, 2048] };
-  for (const tick of ticks.filter((tick) => tick?.stare)) {
-    const [from, to] = between[tick.stare];
-    assert.ok(tick.facing > from && tick.facing < to, "facing the stared quadrant");
-  }
+  // Facing in 2048ths (0 south, 512 west, 1024 north, 1536 east): the game's own values, from an Outside recording.
+  const facings = { SW: 256, NW: 735, NE: 1280, SE: 1825 };
+  for (const tick of ticks.filter((tick) => tick?.stare)) assert.equal(tick.facing, facings[tick.stare], "facing the stared quadrant");
   const answered = where(ticks, (tick) => tick.messages.some((text) => text.includes("retaliates with a powerful attack")));
   assert.ok(answered.length > 0);
   for (const n of answered) assert.ok(ticks[n].clips.includes("xarpus spit"), "the retaliation is his spit clip");
