@@ -118,6 +118,15 @@
 //   shot     each orb in the air hitting the player on the game's tick
 //   rock     each rock in the air standing on the game's tick and tile
 //   larva    each larva's next step on the game's tick
+//
+// For Duke Sucellus, every 10th tick too (--every=N), played on for up to 20 ticks, from his waking (not past his
+// death):
+//   act      his next action (a standard attack, his gaze, his gas) on the game's tick, and of the game's kind
+//   slam     a slam to come hitting the player on the game's tick, or not, as the recording's player stood
+//   gaze     a gaze under way finding the player or not as the game's did (its check before the takeover), its hit
+//            on the game's tick
+//   spit     each spit still to come on the game's tick, at the game's vent (the run's player aims it)
+//   gas      each cloud on the floor or on its way going on the game's tick
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { installHooks } from "./determinism/node-hooks.mjs";
@@ -151,6 +160,8 @@ const { corruptedHunllefTakeoverRules } = await import("../client/encounters/cor
 const { readHunllefFight } = await import("../client/encounters/corrupted-hunllef/takeover.js");
 const { doomTakeoverRules } = await import("../client/encounters/doom-of-mokhaiotl/encounter.js");
 const { readDoomRun, replayDoomTurns } = await import("../client/encounters/doom-of-mokhaiotl/takeover.js");
+const { dukeTakeoverRules } = await import("../client/encounters/duke-sucellus/encounter.js");
+const { readDukeFight, replayDukeActions } = await import("../client/encounters/duke-sucellus/takeover.js");
 
 const verbose = process.argv.includes("--verbose");
 const every = Number(process.argv.find((arg) => arg.startsWith("--every="))?.slice(8) ?? 10);
@@ -192,7 +203,8 @@ for (const file of files) {
   const phosani = lines.some((line) => phosanisTakeoverRules.ids.boss.includes(line.who?.id));
   const hunllef = lines.some((line) => corruptedHunllefTakeoverRules.ids.boss.includes(line.who?.id));
   const doom = lines.some((line) => doomTakeoverRules.ids.forms.includes(line.who?.id));
-  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian || zulrah || phosani || hunllef || doom ? every : 1) {
+  const duke = lines.some((line) => line.who?.id === dukeTakeoverRules.ids.boss);
+  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian || zulrah || phosani || hunllef || doom || duke ? every : 1) {
     let taken;
     try {
       taken = takeOverRecording(recording, T);
@@ -242,6 +254,10 @@ for (const file of files) {
     }
     if (Object.values(doomTakeoverRules.kinds).includes(taken.kind)) {
       checkDoom(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind in dukeTakeoverRules.kinds) {
+      checkDuke(recording, T, taken, name);
       continue;
     }
     const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
@@ -981,6 +997,70 @@ function checkDoom(recording, T, taken, name) {
     const first = [...larvaTiles.get(i)].find(([, tile]) => tile !== String(atStart.larvae.get(i).tile))?.[0];
     if (within(first)) count("larva", run.steps.get(index) === first, `${at}: larva ${i}, game ${first}, run ${run.steps.get(index)}`);
   });
+}
+
+// Duke Sucellus taken over at T: his next action, a slam and a gaze under way, the spits to come and the gas, against
+// what the game did.
+function checkDuke(recording, T, taken, name) {
+  const rules = dukeTakeoverRules;
+  const takeover = taken.config.encounterConfig.options.takeover;
+  if (!takeover.begun) return;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
+  const start = taken.tick;
+  const { kill, me } = readDukeFight(recording, Math.min(recording.lastTick, start + 20), rules, toLocal);
+  const last = Math.min(recording.lastTick, start + 20, (kill.dead ?? Infinity) - 1);
+  const version = rules.kinds[taken.kind];
+  const wakeAt = kill.wakeAt ?? kill.wakingAt + rules.wakeDelayTicks - rules.poisonTicks;
+  const game = replayDukeActions({ ...kill, wakeAt }, last, rules, version).actions;
+  const meHits = recording.lines.filter((line) => line.e === "hit" && line.who?.k === "me" && line.t > start && line.t <= last);
+  const gone = recording.lines.filter((line) => line.e === "spot" && line.who?.id !== rules.ids.boss && line.t > start && line.t <= last && (line.spot ?? []).some(({ id }) => id === 2433)).map((line) => line.t);
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const kindOfClip = { melee: "auto", magic: "auto", gaze: "gaze" };
+  const run = { actions: [], spits: [], gasEnds: [] };
+  for (let n = 1; start + n <= last; n++) {
+    const t = start + n;
+    engine.advanceTick(me.get(t) ?? engine.player().position);
+    const visuals = engine.getLastTickEvents().filter((event) => event.type === "inferno_visual");
+    for (const clip of visuals.flatMap((event) => event.animations ?? [])) {
+      if (clip.actorId !== "duke-sucellus") continue;
+      if (kindOfClip[clip.clipId]) run.actions.push({ t, kind: kindOfClip[clip.clipId] });
+      if (clip.clipId === "gas") run.spits.push(t);
+    }
+    if (visuals.some((event) => (event.graphics ?? []).some((graphic) => graphic.spotAnimId === 2433))) run.gasEnds.push(t);
+  }
+  // A spit that starts his gas is an action; the further ones of it (the run's, or those to come at the takeover) are
+  // not.
+  const further = (t) => takeover.spits.some((spit) => start + spit.at === t)
+    || run.actions.some((action) => action.kind === "gas" && t > action.t && (t - action.t) % rules.spitTicks === 0 && t - action.t < 4 * rules.spitTicks);
+  for (const t of run.spits) if (!further(t)) run.actions.push({ t, kind: "gas" });
+  run.actions.sort((a, b) => a.t - b.t);
+  const at = `${name} ${T}`;
+  const within = (t) => t !== undefined && t !== null && t > start && t <= last;
+  const next = game.find(({ t }) => t > start);
+  if (next && within(next.t)) {
+    const mine = run.actions[0];
+    const kind = next.kind === "melee" || next.kind === "magic" ? "auto" : next.kind;
+    count("act", mine?.t === next.t, `${at}: game ${next.t} ${kind}, run ${mine?.t} ${mine?.kind}`);
+    if (mine?.t === next.t) count("kind", mine.kind === kind, `${at}: game ${kind}, run ${mine.kind}`);
+  }
+  const hitsAt = (t, source) => engine.damageHistory.some((hit) => hit.tick === t - start && hit.source === source);
+  for (const slamAt of takeover.slams) {
+    const t = start + slamAt;
+    if (within(t)) count("slam", hitsAt(t, "Duke Sucellus' slam") === meHits.some((hit) => hit.t === t), `${at}: on ${t}, game ${meHits.some((hit) => hit.t === t)}, run ${hitsAt(t, "Duke Sucellus' slam")}`);
+  }
+  if (takeover.gaze && takeover.gaze.checkAt <= 0) {
+    const t = start + takeover.gaze.hitAt;
+    if (within(t)) count("gaze", hitsAt(t, "Duke Sucellus' gaze") === takeover.gaze.hit, `${at}: on ${t}, game ${takeover.gaze.hit}, run ${hitsAt(t, "Duke Sucellus' gaze")}`);
+  }
+  for (const spit of takeover.spits) {
+    const t = start + spit.at;
+    if (within(t)) count("spit", run.spits.includes(t) && kill.spits.some((each) => each.t === t), `${at}: on ${t}, run ${run.spits.includes(t)}`);
+  }
+  for (const cloud of takeover.clouds) {
+    const t = start + cloud.endAt;
+    if (within(t)) count("gas", run.gasEnds.includes(t) === gone.includes(t), `${at}: ends ${t}, game ${gone.includes(t)}, run ${run.gasEnds.includes(t)}`);
+  }
 }
 
 for (const [name, { same, all, differ }] of Object.entries(totals)) {
