@@ -71,6 +71,8 @@ const rocksStandAt = 6;
 const zoomDelay = 3; // eye to setting off
 const slamAfterEye = 9;
 const surfaceAfterEye = 9;
+// For the reader of recordings (takeover.js).
+export const burrowTimings = { breakAt, rocksStandAt, zoomDelay };
 const chargeTicks = 20; // TSPS: 600 cycles
 const centreRockChance = 57 / 135;
 const eyeTicks = (delve) => (delve === 5 ? [8, 22] : delve === 6 ? [8, 24, 37] : [8, 23, 36]);
@@ -103,14 +105,21 @@ export class Burrow {
     doom.animate(context, "shieldBreak", [{ spotAnimId: spotAnims.shieldBreak, target: buildActorVisualTarget(boss), height: 0, delayCycles: 0 }]);
     const tiles = this.fallingRockTiles(boss, context.world.getPlayer().position);
     emitInfernoVisual(context.tickEvents, { animations: [], projectiles: [], graphics: tiles.map((tile) => graphic(spotAnims.fallingRock, tile, 20)) });
-    doom.later(rocksStandAt, () => tiles.forEach((tile) => doom.rocks.place(tile)));
-    doom.later(breakAt, (ctx) => this.burrow(ctx));
+    this.schedule(context.tick, tiles);
+  }
+  // What a burrow that started at `at` does after `after` (a run that takes over a recording, takeover.js, picks one
+  // up part done).
+  schedule(at, tiles, after = at) {
+    const doom = this.doom;
+    const later = (ticks, task) => at + ticks > after && doom.later(at + ticks - doom.now, task);
+    later(rocksStandAt, () => tiles.forEach((tile) => doom.rocks.place(tile)));
+    later(breakAt, (ctx) => this.burrow(ctx));
     const eyes = eyeTicks(doom.rules.delve).slice(0, doom.rules.zooms);
-    for (const at of eyes) {
-      doom.later(at, (ctx) => this.eye(ctx));
-      if (doom.rules.carSlams) doom.later(at + slamAfterEye, (ctx) => this.slam(ctx));
+    for (const eye of eyes) {
+      later(eye, (ctx) => this.eye(ctx));
+      if (doom.rules.carSlams) later(eye + slamAfterEye, (ctx) => this.slam(ctx));
     }
-    doom.later(eyes[eyes.length - 1] + surfaceAfterEye, (ctx) => this.surface(ctx));
+    later(eyes[eyes.length - 1] + surfaceAfterEye, (ctx) => this.surface(ctx));
   }
   fallingRockTiles(boss, playerTile) {
     const doom = this.doom;
