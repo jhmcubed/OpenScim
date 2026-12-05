@@ -986,7 +986,7 @@ export const archiveGuardianTakeoverRules = {
   mushroomLocs,
   bossSize,
   batteries: batteries.map(({ id, position }) => ({ id, position })),
-  shieldHitpoints, groundedHitpoints, batteryHitpoints,
+  shieldHitpoints, groundedHitpoints, batteryHitpoints, enrageBelow,
   wakeTicks, firstAttackTicks, attackSpeed, afterRiseTicks, chaseAttackDelay, fallTicks, groundedTicks,
   vineFirstTicks, vineEveryTicks, rockImpactTicks, slamImpactTicks, beamImpactTicks, mushroomRipeTicks,
   enragedMushroomToBeam, enragedBeamToMushroom, batteryBlastTicks,
