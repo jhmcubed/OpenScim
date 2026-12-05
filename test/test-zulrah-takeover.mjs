@@ -107,7 +107,7 @@ const zulrahHits = (engine, n) => engine.damageHistory.filter((hit) => hit.tick 
   // 82: red in the middle, its first slam (80) coming down on 85 where the player stood on 79, behind the east pillar:
   // unhurt. Its second on 88.
   const { takeover, encounter, engine, events } = playOn(82, 6);
-  assert.deepEqual(takeover.slam, { target: [32, 64], landsAt: 3 });
+  assert.deepEqual(takeover.slam, { target: [32, 64], landsAt: 3, nextAt: 6 });
   assert.equal(takeover.phaseState, "attacking");
   assert.equal(playOn(82, 3).encounter.pendingMeleeTarget, null);
   assert.equal(engine.damageHistory.filter((hit) => hit.source === "Zulrah (Melee)").length, 0);
