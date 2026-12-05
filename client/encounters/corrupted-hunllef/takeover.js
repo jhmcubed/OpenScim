@@ -24,8 +24,8 @@
 //
 // The game's timing where the simulator's differs (OBS, the one public fight, 12/2026), for what is under way:
 //   - his first attack 5 ticks after the player comes into the room, his first floor pattern 9 after;
-//   - his switch of style 2 ticks after his fourth attack (8 of 8; the simulator: 1);
-//   - his tornadoes come 3 ticks after his summoning (5 of 5; the simulator: 2) and go 21 ticks after (4 of 4; 20);
+//   - his switch of style 2 ticks after his fourth attack (16 of 16; the simulator: 1);
+//   - his tornadoes come 3 ticks after his summoning (5 of 5; the simulator: 2) and go 21 ticks after (5 of 5; 20);
 //   - the floor: each pattern warns while the tiles of the next burn, back to back, warning 7 ticks (the first 8),
 //     then 5, then 3 by his hitpoints' third, and burning 14, then 10, then 6, each ending on the first tick its
 //     length for his hitpoints then has run (26 patterns; the simulator: a pattern every 30 ticks, warning 5, 4 or 3

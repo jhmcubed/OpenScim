@@ -424,9 +424,9 @@ export const corruptedHunllefTakeoverRules = {
   // OBS (Outside, the one public fight): what is under way plays on with the game's timings.
   firstAttack: 5, // his first attack after the player comes into the room
   firstPattern: 9, // the floor's first pattern
-  switchAfter: 2, // his switch of style after his fourth attack (8 of 8)
+  switchAfter: 2, // his switch of style after his fourth attack (16 of 16)
   tornadoSpawnAfter: 3, // his tornadoes after his summoning (5 of 5)
-  tornadoLife: 21, // (4 of 4)
+  tornadoLife: 21, // (5 of 5)
   floorFirstWarning: 8,
   floorWarning: [7, 5, 3], // by his hitpoints' third
   floorDamage: [14, 10, 6],
