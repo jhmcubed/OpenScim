@@ -31,7 +31,21 @@
 // prayer against them the player's then), a rock in the air bursts and stands, the acid on its way pools, the
 // shockwaves land, the shield fires or ends, a burrow's eyes, zooms, slams and surfacing come when they were coming,
 // the tongue and the beam already loosed hit. From then on his choices are the simulator's.
-// Not read back: the punish of a melee hit a tick before the takeover, the holy water of a punishing kill.
+// Not read back: the punish of a melee hit a tick before the takeover, the holy water of a punishing kill; his turn
+// for the earth on the very tick taken over (nothing of it shows till the earth comes up, the tick after: the run's
+// turn comes a tick late).
+//
+// Checked against the one public run on outside.wiki (12/2026, delves 1 to 10; read at every tick of delves 1 to 8):
+// his next turn on the game's tick 715 of 715 where he is at his attacks and no melee charge is still to be drawn,
+// the earth's turn 24 of 24; the shockwaves' sequences on the simulator's ticks 28 of 28; his orbs in the air
+// landing on a hit on the player 157 of 161 (the rest after his death); a rock standing on the tile read 36 of 37
+// (one on his death's tick); the shield's points left before it broke 261 of 261; a larva's next step 966 of 971
+// (the rest its steps into him); his hitpoints within his bar 819 of 819 (and 23 bars of 0 after his shield).
+// SIMULATOR FINDINGS, not changed here: delve 6's third eye came on 38 and he surfaced on 49 (the table's 37 and
+// 46): from delve 6 the next eye came 10 ticks after his zoom arrived and the surfacing 6 after (9 of 9), the table
+// being his usual zooms'; 12419 played as he arrived (9 of 9), not with the second orb; at delve 8 a zoom that went
+// nowhere still threw an orb as it set off (twice); delve 7's shield broke on a larva's burst of 16 with 6 points
+// left, the other 10 going on to him (the simulator's burst takes 100 of the shield).
 import { RecordingError } from "../../engine/gameRecording.js";
 
 const keyOf = ([x, y]) => x + "," + y;
