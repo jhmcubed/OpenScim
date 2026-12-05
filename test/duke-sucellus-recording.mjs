@@ -3,12 +3,14 @@
 // test-duke-sucellus-takeover.mjs. Written here because recordings are game data, never committed.
 //
 //   0    the player gathering for the poison, outside his asylum (40,51); from 10 in the row before him (28,51)
+//        but for 53 to 59 (31,45) and the second spits of his gas (31,51)
 //   14   "Duke is waking up."; awake on 15 (12167 to 12191, his wake)
 //   20   his melee every 5 ticks (the icicles at once, the slam 2 on: the player in the row is hit), five of them;
 //        45 his gaze (avoided, 49); 51, 56 (his magic: the player at 31,45 from 53 to 59; it lands on 60) and 61;
 //        66 his gas (one spit, at the vent 28,50: up on 68, gone on 84); 71, 76; 81 his gaze (avoided, 85); 87, 92;
-//        97 his gas (two spits, 97 and 100); 104, 109 (enraged from 106: every 4), 113; 117 his gaze, not avoided
-//        (it hits the player on 122); 123; 127 his gas (two spits, 127 and 130, gone on 143 and 144); 133, 137
+//        97 his gas (two spits, 97 and 100, the player stepping to 31,51 for the second: at 31,50); 104, 109
+//        (enraged from 106: every 4), 113; 117 his gaze, not avoided (it hits the player on 122); 123; 127 his gas
+//        (two spits, 127 and 130 as before, gone on 143 and 144); 133, 137
 //   21   the player's hits on him, 20 every 5 ticks; the 25th, of 5, kills him on 141
 export const ids = { asleep: 12167, boss: 12191, gas: 12198 };
 const origin = [47 * 64, 100 * 64];
@@ -19,7 +21,7 @@ export const waking = 14;
 export const woke = 15;
 export const died = 141;
 export const maxHp = 485;
-export const meAt = (t) => (t < 10 ? [40, 51] : t >= 53 && t <= 59 ? [31, 45] : [28, 51]);
+export const meAt = (t) => (t < 10 ? [40, 51] : t >= 53 && t <= 59 ? [31, 45] : (t >= 99 && t <= 101) || (t >= 129 && t <= 131) ? [31, 51] : [28, 51]);
 
 // The player's hits on him: [tick, amount].
 export const mine = [];
@@ -35,7 +37,7 @@ export const actions = [
   [61, "melee"], [66, "gas"], [71, "melee"], [76, "melee"], [81, "gaze"], [87, "melee"], [92, "melee"], [97, "gas"],
   [104, "melee"], [109, "melee"], [113, "melee"], [117, "gaze"], [123, "melee"], [127, "gas"], [133, "melee"], [137, "melee"],
 ];
-export const spits = [[66, [28, 50], 84], [97, [28, 50], 115], [100, [28, 50], 116], [127, [28, 50], 143], [130, [28, 50], 144]];
+export const spits = [[66, [28, 50], 84], [97, [28, 50], 115], [100, [31, 50], 116], [127, [28, 50], 143], [130, [31, 50], 144]];
 export const avoided = [49, 85];
 export const gazeHit = 122;
 
