@@ -26,6 +26,16 @@
 // blast. Then what the recording shows is put over it: her shield, the totems, where she stands, the portals coming
 // up, the spores left, the curse, the drowsiness, the parasite, her minions. Her choices from then on are the
 // simulator's: which special next and when (the run counts the attacks since her last), where her minions rise.
+//
+// Where the game differs from the simulator (OBS (Outside): the two public kills, outside.wiki, 12/2026; not changed):
+//   her specials come round her form's three in order (6 phases of 6, as the simulator has it), but after her
+//   spores or her flowers (their claws running 30 ticks and more) the next comes after 0 or 1 attacks (7 of 7; the
+//   simulator draws 1 to 5); after her claws her next special came straight away 5 times of 11 (the simulator puts
+//   an attack between); twice 6 attacks came between two specials (the simulator's most is 5)
+//   her curse wore off 5 ticks after her fifth turn (3 of 5) or as the totems' blast landed (1); once, after her spores,
+//   the start of their claws counted as her fifth turn (the curse off 5 ticks after it)
+//   her turns after each special (claws 9, curse, husks and parasite 6, surge 11, spores 42, flowers 45, a surge her
+//   failing shield nulled 9) are the simulator's, every time
 import { RecordingError, healHitsplatType } from "../../engine/gameRecording.js";
 
 const npcOf = (who) => (who?.k === "npc" ? who : null);
@@ -341,15 +351,18 @@ export function readPhosaniTakeover(observation, { toLocal, recording }, rules) 
     }
     if (kind === "leave") {
       // Her flowers bring her back to the middle; her surge to one end of a lane, and she crosses it.
+      // A tile off the lane's end counts: her shield failing as she lands there frees her to walk that tick (OBS (Outside): once
+      // in two kills, a tile from the end of a lane; the ends are 3 tiles and more apart, 7 and more from the middle).
       const back = fight.tiles.get(t + rules.leaveTicks)?.tile;
-      const lane = back ? rules.surgeLanes.find(([from, to]) => same(from, back) || same(to, back)) : null;
+      const near = (end) => Boolean(back) && Math.max(Math.abs(end[0] - back[0]), Math.abs(end[1] - back[1])) <= 1;
+      const lane = back ? rules.surgeLanes.find(([from, to]) => near(from) || near(to)) : null;
       if (fight.anims.some((anim) => anim.a === rules.seqs.flowers && anim.t > t && anim.t <= t + rules.flowerSegmentTicks) || same(back, rules.bossStart)) {
         turn.kind = "flowers";
         const planted = fight.flowers.find((flowers) => flowers.t > t && flowers.t <= t + rules.flowerPlantedTicks);
         if (planted) turn.safe = quadrantOf(planted.safe, rules.flowerCross);
       } else if (lane || fight.anims.some((anim) => anim.a === rules.seqs.surge && anim.t > t && anim.t <= t + rules.surgeCrossTicks)) {
         turn.kind = "surge";
-        if (lane) turn.way = same(lane[0], back) ? [lane[0], lane[1]] : [lane[1], lane[0]];
+        if (lane) turn.way = near(lane[0]) ? [lane[0], lane[1]] : [lane[1], lane[0]];
       } else {
         // Not yet told apart: her form's one of the two, where it has one.
         const either = ["flowers", "surge"].filter((name) => rules.formSpecials[form]?.includes(name));
