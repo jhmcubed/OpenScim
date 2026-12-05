@@ -31,7 +31,7 @@ const clipsOf = (tickEvents) => tickEvents.filter((event) => event.type === "inf
   // Waking, 2: she wakes on 0 and is up on 3; her first swing on 4.
   const { taken, takeover, encounter, engine, events } = playOn(2, 2);
   assert.equal(taken.kind, "mad_angel");
-  assert.deepEqual([takeover.phase, takeover.wakeAt, takeover.nextAt, takeover.round], ["waking", -2, 2, []]);
+  assert.deepEqual([takeover.phase, takeover.wakeAt, takeover.awakeAt, takeover.nextAt, takeover.round], ["waking", -2, 1, 2, []]);
   assert.deepEqual(engine.player().position, meAt(2));
   assert.equal(encounter.phase, "fighting");
   assert.deepEqual(clipsOf(events[1]), ["melee"]);

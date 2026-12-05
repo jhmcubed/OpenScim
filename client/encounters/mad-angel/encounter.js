@@ -217,7 +217,7 @@ class MadAngelEncounter {
   restore(takeover) {
     if (!takeover.begun) return;
     Object.assign(this, {
-      phase: takeover.phase, restoredWakeAt: takeover.wakeAt, nextAt: takeover.nextAt, standards: takeover.standards, lastSpecial: takeover.lastSpecial,
+      phase: takeover.phase, restoredWakeAt: takeover.wakeAt, restoredAwakeAt: takeover.awakeAt, nextAt: takeover.nextAt, standards: takeover.standards, lastSpecial: takeover.lastSpecial,
       enraged: takeover.enraged, magicPrayedLastTick: takeover.magicPrayedLastTick, magicPrayedTwoTicksAgo: takeover.magicPrayedTwoTicksAgo,
       maxHitEarned: takeover.maxHitEarned, sideDodged: takeover.sideDodged,
     });
@@ -387,7 +387,7 @@ class MadAngelEncounter {
     if (this.phase === "waking") {
       const wakeAt = this.restoredWakeAt ?? wakeTick; // a run that takes over: as the recording had her waking (restore)
       if (context.tick === wakeAt) this.animate(context, "wake", [onActor(spotAnims.wake, boss)]);
-      if (context.tick >= wakeAt + awakeAfterTicks) this.phase = "fighting";
+      if (context.tick >= (this.restoredAwakeAt ?? wakeAt + awakeAfterTicks)) this.phase = "fighting";
       if (this.phase === "waking") return none;
     }
     if (this.special && context.tick >= this.special.endsAt) this.endSpecial(context);
