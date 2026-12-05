@@ -185,9 +185,11 @@ export function readDoomRun(recording, tick, rules, toLocal) {
     } else if (line.e === "npc_gone" && who?.id === ids.earthenShield && d.earthenShield?.i === who.i) {
       d.earthenShield.gone ??= t;
     } else if (line.e === "proj" && line.to?.k === "me" && orbStyle[line.id]) {
+      // OBS: his own leave from his middle; a rock's from its pieces.
       const from = line.start ? local(line.start) : null;
-      const onHim = from && d.tile && from[0] >= d.tile[0] && from[0] < d.tile[0] + rules.bossSize && from[1] >= d.tile[1] && from[1] < d.tile[1] + rules.bossSize;
-      d.orbs.push({ t, style: orbStyle[line.id], landsAt: landing(line), rock: !onHim });
+      const middle = d.tile && [d.tile[0] + (rules.bossSize >> 1), d.tile[1] + (rules.bossSize >> 1)];
+      const fromHim = from && middle && from[0] === middle[0] && from[1] === middle[1];
+      d.orbs.push({ t, style: orbStyle[line.id], landsAt: landing(line), rock: !fromHim });
     } else if (line.e === "proj" && launchStyle[line.id]) {
       const list = d.throws.get(t) ?? [];
       list.push({ style: launchStyle[line.id], end: line.endCycle - line.startCycle, at: local(line.target) });
