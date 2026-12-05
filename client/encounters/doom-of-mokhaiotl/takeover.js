@@ -417,7 +417,12 @@ export function readDoomTakeover(observation, { toLocal, recording }, rules) {
       zoom = { to, setsOff: rel(setsOff), arrivedAt: arrived === null ? null : rel(arrived), trampled, orbs, maybeOrbAt };
     }
     const falling = d.fallingRocks.get(at) ?? [];
-    burrow = { at: rel(at), burrowed, chargeFrom: chargeFrom === null ? null : rel(chargeFrom), zoom, fallingRocks: T < at + rules.burrow.rocksStandAt ? falling : [] };
+    burrow = {
+      at: rel(at), burrowed, chargeFrom: chargeFrom === null ? null : rel(chargeFrom), zoom,
+      fallingRocks: T < at + rules.burrow.rocksStandAt ? falling : [],
+      // The eyes so far: the rest of the burrow follows the last of them (Burrow.schedule).
+      eyes: eyes.map(({ t }) => rel(t)),
+    };
   }
 
   // The shockwave under way, and its earth and earthen shield.

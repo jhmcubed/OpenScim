@@ -11,11 +11,24 @@ const { buildSimulationEngine } = await import("../client/engine/createSimulatio
 const { parseRecording, RecordingError } = await import("../client/engine/gameRecording.js");
 const { takeOverRecording } = await import("../client/engine/recordingTakeover.js");
 const { delveOfMessage } = await import("../client/encounters/doom-of-mokhaiotl/takeover.js");
-const { writeDoomRun, writeDoomFirstDelve, ids } = await import("./doom-of-mokhaiotl-recording.mjs");
+const { writeDoomRun, writeDoomFirstDelve, ids, delve5 } = await import("./doom-of-mokhaiotl-recording.mjs");
 
 const objTypeLoader = { load: (id) => ({ id, name: "item " + id, stackable: false, weight: 0, noted: false }) };
 const run = parseRecording(writeDoomRun().text);
 const first = parseRecording(writeDoomFirstDelve().text);
+// The run with delve 5's second eye and his surfacing a tick late (270, 279), as the game has them where a zoom runs
+// long (OBS): the burrow goes on from the eyes the recording has shown.
+function lateEye(text) {
+  const lines = text.trim().split("\n").map((line) => JSON.parse(line));
+  for (const line of lines) {
+    const eye = line.e === "gfx" && line.id === 3416 && line.t === delve5.eyes[1];
+    const surfacing = (line.e === "npc_changed" || (line.e === "anim" && line.a === 12418)) && line.t === delve5.surfaced;
+    if (eye || surfacing) Object.assign(line, { t: line.t + 1, c: line.c + 30 });
+  }
+  lines.sort((a, b) => a.t - b.t || (a.e === "tick") - (b.e === "tick"));
+  return lines.map((line) => JSON.stringify(line)).join("\n") + "\n";
+}
+const late = parseRecording(lateEye(writeDoomRun().text));
 const BOSS = "doom";
 function playOn(T, count = 0, recording = run) {
   const taken = takeOverRecording(recording, T);
@@ -174,6 +187,17 @@ assert.throws(() => takeOverRecording(run, 180), (error) => error instanceof Rec
   assert.deepEqual([takeover.burrow.chargeFrom, takeover.hp, takeover.boss.burrowed], [-3, 413, true]);
   assert.deepEqual(boss().position, [35, 29]);
   assert.deepEqual(playOn(257, 1).boss().position, [33, 31]);
+}
+
+{
+  // A second eye a tick after the simulator's (270, not 269): taken over on 269 the eye still comes, on 270, and he
+  // surfaces 9 after it; taken over on 278, past the simulator's surfacing, he still surfaces, on 279.
+  const eye = playOn(269, 12, late);
+  assert.deepEqual(eye.takeover.burrow.eyes, [-14]);
+  assert.equal(firstClip(eye.events, ["emerge"]), 10);
+  const surfacing = playOn(278, 2, late);
+  assert.deepEqual(surfacing.takeover.burrow.eyes, [-23, -8]);
+  assert.equal(firstClip(surfacing.events, ["emerge"]), 1);
 }
 
 {

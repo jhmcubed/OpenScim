@@ -276,7 +276,7 @@ class DoomEncounter {
         orbs: [...burrow.zoom.orbs, ...(burrow.zoom.maybeOrbAt !== null && this.random() < 0.5 ? [burrow.zoom.maybeOrbAt] : [])],
       };
       this.burrow.active = { at: burrow.at, burrowed: burrow.burrowed, zoom, chargeFrom: burrow.chargeFrom };
-      this.burrow.schedule(burrow.at, burrow.fallingRocks.map((tile) => [...tile]), 0);
+      this.burrow.schedule(burrow.at, burrow.fallingRocks.map((tile) => [...tile]), 0, burrow.eyes);
     }
     if (taken.earthAt !== null) this.later(taken.earthAt, (ctx) => this.shockwave.start(ctx));
     this.carriedShots = taken.shots.map((shot) => ({ ...shot }));
