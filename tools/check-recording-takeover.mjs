@@ -53,6 +53,17 @@
 //   attack   in phase 3, his first magic or ranged attack on the game's tick and of its style (not counted where the
 //            game's is a melee)
 //   flare    each flare going off on the game's tick
+//
+// For the Mad Angel, every 10th tick too (--every=N), played on for up to 20 ticks, where her fight has begun (not
+// counted past her death or a waking again in a trip):
+//   turn     her first turn in the run on the game's tick: a swing, a special, the enrage
+//   kind     its kind: a swing, a special or the enrage; the special by name only where one is left in her round (a
+//            fresh round's first is a coin toss). Where only one of them enrages, counted only with no hit on her
+//            in the game before it (the run's player does not attack)
+//   cleave   the cleaves still to come of a sweep under way, on the game's ticks
+//   way      each one's way, where the game's sequence shows her facing (whether it goes across is the sim's coin toss)
+//   landing  the ball in flight bouncing or exploding as the game's did, on its tick
+//   strike   a smite's strikes still to come on the game's ticks (its impact graphic on the player the tick before)
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { installHooks } from "./determinism/node-hooks.mjs";
@@ -61,7 +72,7 @@ installHooks();
 globalThis.self ??= globalThis;
 globalThis.location ??= { pathname: "/" };
 const { buildSimulationEngine } = await import("../client/engine/createSimulationEngine.js");
-const { parseRecording } = await import("../client/engine/gameRecording.js");
+const { parseRecording, healHitsplatType } = await import("../client/engine/gameRecording.js");
 const { takeOverRecording, localTileOf } = await import("../client/engine/recordingTakeover.js");
 const { encounterRegistry } = await import("../client/encounters/registry.js");
 const { maggotKingTakeoverRules } = await import("../client/encounters/maggot-king/encounter.js");
@@ -73,6 +84,8 @@ const { readLeviathanFight } = await import("../client/encounters/leviathan/take
 const { lightningSectors } = await import("../client/encounters/leviathan/geometry.js");
 const { readYamaFight, yamaRecording } = await import("../client/encounters/yama/takeover.js");
 const { duoRoomOffsetX } = await import("../client/encounters/yama/fullFightData.js");
+const { madAngelTakeoverRules } = await import("../client/encounters/mad-angel/encounter.js");
+const { readMadAngelFight } = await import("../client/encounters/mad-angel/takeover.js");
 
 const verbose = process.argv.includes("--verbose");
 const every = Number(process.argv.find((arg) => arg.startsWith("--every="))?.slice(8) ?? 10);
@@ -108,7 +121,8 @@ for (const file of files) {
   const araxxor = lines.some((line) => line.e === "npc_spawn" && line.who?.id === araxxorTakeoverRules.ids.boss);
   const leviathan = lines.some((line) => line.e === "npc_spawn" && line.who?.id === leviathanTakeoverRules.ids.boss);
   const yama = lines.some((line) => (line.e === "npc_spawn" || line.e === "anim") && [yamaRecording.ids.yama, yamaRecording.ids.throneYama].includes(line.who?.id));
-  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama ? every : 1) {
+  const madAngel = lines.some((line) => madAngelTakeoverRules.ids.forms.includes(line.who?.id));
+  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel ? every : 1) {
     let taken;
     try {
       taken = takeOverRecording(recording, T);
@@ -134,6 +148,10 @@ for (const file of files) {
     }
     if (taken.kind === "yama_full") {
       checkYama(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind === madAngelTakeoverRules.kind) {
+      checkMadAngel(recording, T, taken, name);
       continue;
     }
     const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
@@ -413,6 +431,81 @@ function checkYama(recording, T, taken, name) {
   for (const flare of fight.flares.values()) {
     const blast = recording.lines.find((line) => line.e === "anim" && line.who?.id === R.ids.flare && line.a === R.seqs.flareBlast && line.t >= flare.spawn && line.t <= flare.spawn + 30 && fight.flares.get(line.who.i) === flare)?.t;
     if (flare.spawn <= start && within(blast)) count("flare", run.blasts.includes(blast), `${at}: game ${blast}, run ${run.blasts}`);
+  }
+}
+
+// The Mad Angel taken over at T: her first turn, the cleaves of a sweep under way, the ball in flight and a smite's
+// strikes in the run, against what the game did.
+function checkMadAngel(recording, T, taken, name) {
+  const rules = madAngelTakeoverRules;
+  const takeover = taken.config.encounterConfig.options.takeover;
+  if (!takeover.begun) return;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(rules.kind).mapSquare);
+  const ticks = new Map(recording.lines.filter((line) => line.e === "tick").map((line) => [line.t, line]));
+  const meAt = (t) => toLocal(ticks.get(t)?.me?.tile);
+  const start = taken.tick;
+  const fight = readMadAngelFight(recording, Math.min(recording.lastTick, start + 20), rules, toLocal);
+  if (fight.wake !== null && fight.wake > start) return; // she woke again (a trip): another fight
+  const last = Math.min(recording.lastTick, start + 20, fight.dead ?? Infinity);
+  const angleOf = { S: 0, W: 512, N: 1024, E: 1536 }; // encounter.js facingAngles
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const run = { turns: [], cleaves: new Map(), landings: new Map(), strikes: [] };
+  let facing = engine.encounter.special?.facing ?? null;
+  for (let n = 1; start + n <= last; n++) {
+    const t = start + n;
+    engine.advanceTick(meAt(t) ?? engine.player().position);
+    for (const event of engine.getLastTickEvents()) {
+      if (event.type === "overhead_text" && event.overheadText === rules.enrageText) run.turns.push({ t, turn: "enrage" });
+      if (event.type !== "inferno_visual") continue;
+      for (const { actorId, clipId } of event.animations ?? []) {
+        if (actorId !== "mad-angel" || !clipId) continue;
+        const turn = clipId === "melee" ? "swing" : clipId === "blast" ? "blast" : clipId.startsWith("smite") ? "smite" : clipId.endsWith("_draw") ? "sweep" : null;
+        if (turn) run.turns.push({ t, turn });
+        const step = /^sweep_.+_(cleave|across|reset)$/.exec(clipId)?.[1];
+        if (step) run.cleaves.set(t, { facing });
+      }
+      if (event.graphics?.some((graphic) => graphic.spotAnimId === rules.spots.explosion)) run.landings.set(t, "explosion");
+      if (event.projectiles?.some((projectile) => projectile.spotAnimId === rules.spots.ball && projectile.target?.kind === "actor")) run.landings.set(t, "bounce");
+      if (event.graphics?.some((graphic) => graphic.spotAnimId === rules.spots.smiteImpact)) run.strikes.push(t + 1);
+    }
+    facing = engine.encounter.special?.facing ?? null;
+  }
+  const at = `${name} ${T}`;
+  const specialOf = (turn) => (["blast", "sweep", "smite"].includes(turn) ? "special" : turn);
+  const game = fight.turns.find((turn) => turn.t > start && turn.t <= last);
+  const mine = run.turns[0];
+  if (game) {
+    count("turn", mine?.t === game.t, `${at}: game ${game.t} ${game.turn}, run ${mine?.t} ${mine?.turn}`);
+    const unhurt = !fight.hits.some(([t, , type]) => t > start && t <= game.t && type !== healHitsplatType);
+    if (mine && ((game.turn === "enrage") === (mine.turn === "enrage") || unhurt)) {
+      const byName = specialOf(game.turn) === "special" && takeover.round.length === 1;
+      count("kind", byName ? mine.turn === game.turn : specialOf(mine.turn) === specialOf(game.turn), `${at}: game ${game.turn}, run ${mine.turn}`);
+    }
+  }
+  if (takeover.special?.name === "sweep") {
+    // The cleaves of the sweep under way: up to her next sweep's draw, in the game and in the run.
+    const until = (turns) => turns.find((turn) => turn.t > start && turn.turn === "sweep")?.t ?? Infinity;
+    const gameCleaves = [...fight.cleaves.keys()].filter((t) => t > start && t <= last && t < until(fight.turns)).sort((a, b) => a - b);
+    const runCleaves = [...run.cleaves.keys()].filter((t) => t < until(run.turns));
+    count("cleave", String(gameCleaves) === String(runCleaves), `${at}: game ${gameCleaves}, run ${runCleaves}`);
+    for (const t of gameCleaves.filter((t) => run.cleaves.has(t))) {
+      const o = fight.cleaves.get(t).facing;
+      const way = run.cleaves.get(t).facing;
+      if (o !== null) count("way", angleOf[way] === o, `${at}: ${t} game ${o}, run ${way}`);
+    }
+  }
+  if (takeover.special?.name === "blast" && takeover.special.ball) {
+    const lands = start + takeover.special.ball.landsAt;
+    if (lands <= last) count("landing", run.landings.get(lands) === fight.landings.get(lands), `${at}: ${lands} game ${fight.landings.get(lands)}, run ${run.landings.get(lands)}`);
+  }
+  if (takeover.special?.name === "smite") {
+    const impacts = recording.lines.filter((line) => line.e === "spot" && line.who?.k === "me" && line.spot?.some((spot) => spot.id === rules.spots.smiteImpact)).map((line) => line.t + 1);
+    // From the tick after the first the run can show (an impact shown on the tick taken over is not drawn again) to her
+    // last strike.
+    const inWindow = (t) => t > start + 1 && t <= Math.min(last, start + Math.max(...takeover.special.strikes));
+    const gameStrikes = impacts.filter(inWindow);
+    if (gameStrikes.length) count("strike", String(gameStrikes) === String(run.strikes.filter(inWindow)), `${at}: game ${gameStrikes}, run ${run.strikes}`);
   }
 }
 
