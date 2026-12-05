@@ -1,14 +1,15 @@
 // Taking over a game recording from another page (engine/recordingTakeover.js): a viewer of a recorded fight
-// (outside.wiki's fight replay, for one) opens the simulator at /?takeover=opener, and hands it the recording up
-// to the tick to take over at. The simulator starts that fight there, with the player and the encounter as the
-// recording had them, and the player plays on. Nothing is sent anywhere: the recording comes by postMessage from
-// the page that opened this one, and only from it.
+// (outside.wiki's fight replay, for one) opens the simulator at /?takeover=opener (or frames it at
+// /?takeover=parent), and hands it the recording up to the tick to take over at. The simulator starts that fight
+// there, with the player and the encounter as the recording had them, and the player plays on. Nothing is sent
+// anywhere: the recording comes by postMessage from the page that opened (or framed) this one, and only from it.
 //
-//   simulator -> opener   { type: "openscim:takeover-ready", version: 1 }       once it can start a fight
-//   opener -> simulator   { type: "openscim:takeover", version: 1, recording, tick, kind? }
+//   simulator -> page     { type: "openscim:takeover-ready", version: 1 }       once it can start a fight
+//   page -> simulator     { type: "openscim:takeover", version: 1, recording, tick, kind? }
 //                           recording: the JSON lines of the recording (unzipped), at least to `tick`
 //                           kind: the encounter's kind, where the recording leaves it open
-//   simulator -> opener   { type: "openscim:takeover-result", version: 1, ok, kind?, notes?, reason? }
+//   simulator -> page     { type: "openscim:takeover-result", version: 1, ok, kind?, notes?, reason? }
+// A framing page may send another recording at any time, to take over again.
 //
 // The application calls listenForRecordingTakeover once its profile is ready (assets/application.js).
 import { parseRecording, RecordingError } from "../engine/gameRecording.js";
@@ -57,14 +58,16 @@ export function takeOverRecordingText(text, tick, { kind, enterEncounter }) {
 }
 
 /**
- * With ?takeover=opener and a page that opened this one: tells it the simulator is ready, and takes over the
- * recording it sends. `notify({ tone, message })` shows a notice. Answers a function that stops listening.
+ * With ?takeover=opener and a page that opened this one (or ?takeover=parent in a frame): tells that page the
+ * simulator is ready, and takes over the recording it sends. `notify({ tone, message })` shows a notice. Answers
+ * a function that stops listening.
  */
 export function listenForRecordingTakeover({ enterEncounter, notify }) {
-  const opener = window.opener;
-  if (new URLSearchParams(window.location.search).get(takeoverParam) !== "opener" || !opener) return () => {};
+  const mode = new URLSearchParams(window.location.search).get(takeoverParam);
+  const page = mode === "opener" ? window.opener : mode === "parent" && window.parent !== window ? window.parent : null;
+  if (!page) return () => {};
   const onMessage = (event) => {
-    if (event.source !== opener || event.data?.type !== "openscim:takeover") return;
+    if (event.source !== page || event.data?.type !== "openscim:takeover") return;
     const { recording, tick, kind } = event.data;
     const result = takeOverRecordingText(recording, tick, { kind, enterEncounter });
     const shown = result.ok
@@ -74,6 +77,6 @@ export function listenForRecordingTakeover({ enterEncounter, notify }) {
     event.source.postMessage({ type: "openscim:takeover-result", version, ...result }, event.origin);
   };
   window.addEventListener("message", onMessage);
-  opener.postMessage({ type: "openscim:takeover-ready", version }, "*");
+  page.postMessage({ type: "openscim:takeover-ready", version }, "*");
   return () => window.removeEventListener("message", onMessage);
 }

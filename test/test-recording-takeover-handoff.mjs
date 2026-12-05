@@ -1,7 +1,7 @@
 // A page that opened the simulator at /?takeover=opener hands it a recorded fight up to a tick (replay/
 // recordingTakeover.js), and the simulator starts that fight there: the opener is told it is ready, sends the
 // recording, and is told the result; the fight's engine has the player and the boss as the recording had them.
-// Only the page that opened it is listened to. The recording is test/vardorvis-recording.mjs's.
+// Only the page that opened it is listened to. Framed at /?takeover=parent, the framing page does the same. The recording is test/vardorvis-recording.mjs's.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { browserOptions } from "../tools/browser.mjs";
@@ -55,7 +55,33 @@ try {
   await sim.waitForTimeout(500);
   assert.equal(await sim.evaluate(() => engine.encounter.takeover.boss.hp), before);
   assert.deepEqual(errors, []);
-  console.log("a recording handed over by the opener was taken over at its tick");
+
+  // Framed at /?takeover=parent, the page that frames it hands it over the same way.
+  const framing = await context.newPage();
+  await framing.route("**/engine/SimulationEngine.js*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    await route.fulfill({ response, body: body.replace("this.encounter = options.encounter;", "this.encounter = options.encounter;if (options.encounter.takeover) window.engine = this;") });
+  });
+  await framing.goto(origin + "/robots.txt");
+  await framing.evaluate(
+    ([url, recording]) => {
+      window.messages = [];
+      const frame = document.createElement("iframe");
+      Object.assign(frame, { src: url, width: 1000, height: 700 });
+      window.addEventListener("message", (event) => {
+        window.messages.push(event.data);
+        if (event.data?.type === "openscim:takeover-ready") frame.contentWindow.postMessage({ type: "openscim:takeover", version: 1, recording, tick: 21 }, "*");
+      });
+      document.body.append(frame);
+    },
+    [origin + "/?takeover=parent", upTo(21)],
+  );
+  await framing.waitForFunction(() => window.messages.some((message) => message?.type === "openscim:takeover-result"), null, { timeout: 60000 });
+  const framed = framing.frames().find((frame) => frame !== framing.mainFrame());
+  await framed.waitForFunction(() => window.engine, null, { timeout: 60000 });
+  assert.equal(await framed.evaluate(() => engine.worldState.getNpc("vardorvis").vitals.hp), 1400 - 51);
+  console.log("a recording handed over by the opener, or the framing page, was taken over at its tick");
 } finally {
   await browser.close();
 }
