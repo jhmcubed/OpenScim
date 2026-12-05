@@ -187,7 +187,8 @@ assert.throws(() => takeOverRecording(run, 180), (error) => error instanceof Rec
 }
 
 {
-  // 300: the shockwaves (284) to land on 305, 307 and 309; the rock of 293 to stand on 302 on the player's tile.
+  // 300: the shockwaves (284) to land on 305, 307 and 309; the rock of 293 to stand on 302 on 40,30, where the player
+  // stood before stepping onto a piece of it (39,29) as it burst.
   const { takeover, engine } = playOn(300, 10);
   assert.deepEqual([takeover.shockwave.at, takeover.shockwave.active], [-16, true]);
   assert.deepEqual(takeover.landings.map(({ landAt, marked }) => [landAt, marked]), [[2, [40, 30]]]);
