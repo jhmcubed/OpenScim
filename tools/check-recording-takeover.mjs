@@ -13,6 +13,12 @@
 //   heads   the heads' gazes within 5 ticks
 // A difference is not always the takeover's: where the game does what the simulator does not model, every tick
 // before it differs (his slot after darts, an axe set due on his slot). Refusals are counted by reason.
+//
+// For the Fortis Colosseum, every 10th tick (--every=N for another step), played on for up to 70 ticks:
+//   wave     a wave taken over from its start: its monsters on the game's tiles, on the tick before the game's
+//   placed   between a choice and its wave: the wave placed on the game's tick
+//   minimus  after a wave: Minimus there on the game's tick, with an offer for the game's next wave
+//   reinforcements  a wave's reinforcements on the game's tick and tiles, where the recording had them
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { installHooks } from "./determinism/node-hooks.mjs";
@@ -26,6 +32,7 @@ const { takeOverRecording, localTileOf } = await import("../client/engine/record
 const { encounterRegistry } = await import("../client/encounters/registry.js");
 
 const verbose = process.argv.includes("--verbose");
+const every = Number(process.argv.find((arg) => arg.startsWith("--every="))?.slice(8) ?? 10);
 const files = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
 if (!files.length) {
   console.error("usage: node tools/check-recording-takeover.mjs [--verbose] <recording.jsonl.gz> ...");
@@ -53,12 +60,17 @@ for (const file of files) {
   const bossAnims = lines.filter((line) => line.e === "anim" && line.who?.id === ids.boss).map((line) => [line.t, line.a]);
   const sets = [...new Set(lines.filter((line) => line.e === "npc_spawn" && line.who?.id === ids.tendril).map((line) => line.t))];
   const meHits = lines.filter((line) => line.e === "hit" && line.who?.k === "me");
-  for (let T = recording.firstTick; T <= recording.lastTick - window; T++) {
+  const colosseum = lines.some((line) => line.e === "chat" && /Wave: \d+$/.test(String(line.text)));
+  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum ? every : 1) {
     let taken;
     try {
       taken = takeOverRecording(recording, T);
     } catch (error) {
       refused[error.reason ?? error.message] = (refused[error.reason ?? error.message] ?? 0) + 1;
+      continue;
+    }
+    if (taken.kind === "colosseum") {
+      checkColosseum(recording, T, taken, name);
       continue;
     }
     const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
@@ -101,6 +113,48 @@ for (const file of files) {
     }
   }
 }
+// The Colosseum taken over at T: what the run places, and when, against what the game did.
+function checkColosseum(recording, T, taken, name) {
+  const { lines } = recording;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant("colosseum").mapSquare);
+  const ticks = new Map(lines.filter((line) => line.e === "tick").map((line) => [line.t, line]));
+  const plain = (text) => String(text ?? "").replace(/@[a-z_]+@/g, "").trim();
+  const placements = lines.filter((line) => line.e === "chat" && /^Wave: \d+$/.test(plain(line.text))).map((line) => ({ wave: Number(plain(line.text).slice(6)), t: line.t }));
+  const monsterIds = new Set([12810, 12811, 12812, 12814, 12815, 12816, 12817, 12818, 12819]);
+  const spawnsAt = (t) => lines.filter((line) => line.e === "npc_spawn" && line.t === t && monsterIds.has(line.who?.id)).map((line) => toLocal(line.tile).join(",")).sort();
+  const minimusAt = lines.filter((line) => line.e === "npc_spawn" && line.who?.id === 12808).map((line) => line.t);
+  const takeover = taken.config.encounterConfig.options.takeover;
+  const start = taken.tick;
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const placedIds = new Set();
+  const placed = [];
+  let minimus = null;
+  for (let n = 1; n <= 70 && start + n <= recording.lastTick; n++) {
+    engine.advanceTick(toLocal(ticks.get(start + n)?.me?.tile) ?? engine.player().position);
+    const fresh = [...engine.worldState.actors.values()].filter((actor) => /^colosseum_(?!bees|solarflare|totem|minimus)/.test(actor.id) && !placedIds.has(actor.id));
+    for (const actor of fresh) placedIds.add(actor.id);
+    if (fresh.length) placed.push({ t: start + n, tiles: fresh.map((actor) => actor.position.join(",")).sort() });
+    if (minimus === null && engine.worldState.getNpc?.("colosseum_minimus")) minimus = start + n;
+  }
+  const at = `${name} ${T}`;
+  const next = placements.find((placement) => placement.t > start);
+  if (takeover.spawns) {
+    const game = spawnsAt(start + 1);
+    count("wave", String(placed[0]?.t) === String(start + 1) && String(placed[0]?.tiles) === String(game), `${at}: game ${start + 1} ${game}, run ${placed[0]?.t} ${placed[0]?.tiles}`);
+    if (takeover.reinforcements) {
+      const later = lines.find((line) => line.e === "npc_spawn" && line.t > start + 1 && monsterIds.has(line.who?.id))?.t;
+      if (later !== undefined && later - start <= 70) count("reinforcements", String(placed[1]?.t) === String(later) && String(placed[1]?.tiles) === String(spawnsAt(later)), `${at}: game ${later} ${spawnsAt(later)}, run ${placed[1]?.t} ${placed[1]?.tiles}`);
+    }
+  } else if (takeover.phase === "countdown") {
+    count("placed", next !== undefined && placed[0]?.t === next.t, `${at}: game ${next?.t}, run ${placed[0]?.t}`);
+  } else if (takeover.phase === "intermission") {
+    const due = minimusAt.find((t) => t > T);
+    const already = minimusAt.some((t) => t <= T && t > (placements.filter((placement) => placement.t <= T).at(-1)?.t ?? -1));
+    count("minimus", (already ? minimus === start + 1 : minimus === due) && engine.encounter.offer?.wave === next?.wave, `${at}: game ${already ? "there" : due}, run ${minimus}, offer for ${engine.encounter.offer?.wave} (game's wave ${next?.wave})`);
+  }
+}
+
 for (const [name, { same, all, differ }] of Object.entries(totals)) {
   console.log(`${name.padEnd(7)} ${same} of ${all} the same`);
   if (verbose) for (const line of differ) console.log("        " + line);
