@@ -15,11 +15,24 @@
 //                   the projectile 2436 to its vent; a second spit 3 ticks after the first below half his hitpoints)
 //   the gaze        "You manage to avoid Duke Sucellus' gaze." at its check, 4 ticks after it starts
 //   his hitpoints   the hitsplats on him awake; which version he is, his health bar against them
+//   his death       the death line on him: 12191, or 12192 (the form he dies as) when his change to it lands on the
+//                   same tick
 // From these, replayed as the simulator plays them: the order of his actions (his standard attacks since his last
 // gaze and since his last gas, how many more before the next gas), his next action's tick, a slam to come, a gaze
 // under way and whether it found the player, the spits still to come, and the gas on the floor and on its way. Nothing
 // under way is lost: his magic in the air lands on its tick, rolled by the run. From then on his choices are the
 // simulator's.
+//
+// Not read back: a recording that joins a kill under way (no waking in it) has nothing of his actions before its
+// first tick, so until his first action shows his next one is guessed as if he had just woken (off on the first 2
+// ticks of the one such kill seen), and his counts until his first gaze.
+//
+// Checked (12/2026) on the recorded kills: the reader at every tick of the public one (next action and its kind
+// 178/178, gazes 20/20, spits 12/12, gas rising 18/18 and ending 145/145, slams 25/25, hitpoints within the bar
+// 171/171); and tools/check-recording-takeover.mjs, a run taken over at every tick of three kills (one public, one
+// joined under way, one the player died in) against the next 20 ticks: next action 402/404 (the 2 above), its kind
+// 402/402, slams 115/115, gazes 11/11, gas ending 230/230, further spits 18/18. The simulator played him as the game
+// did every time.
 import { RecordingError } from "../../engine/gameRecording.js";
 
 const keyOf = ([x, y]) => x + "," + y;
