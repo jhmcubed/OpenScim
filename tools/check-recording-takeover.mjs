@@ -64,6 +64,17 @@
 //   way      each one's way, where the game's sequence shows her facing (whether it goes across is the sim's coin toss)
 //   landing  the ball in flight bouncing or exploding as the game's did, on its tick
 //   strike   a smite's strikes still to come on the game's ticks (its impact graphic on the player the tick before)
+//
+// For the Archive Guardian, every 10th tick too (--every=N), played on for up to 20 ticks, where its fight has begun
+// (the run's player alone: a raid's others are not in it, and the run's does not attack):
+//   turn     its first turn in the run (rocks, a slam, mushrooms, a Hyper Beam) on the game's tick, where the game's
+//            Guardian did not land or rise first; enraged, its kind too (mushrooms and the beam in turn)
+//   fly      its flight after its waking on the game's tick
+//   land     a fall under way ending on the game's tick
+//   rise     its rise from the ground on the game's tick (not where it rose enraged: the game's waits for a vine's
+//            tick, the simulator's rises at once)
+//   vine     the ticks the vines grow on, the game's (one a player) and the run's, to its rise
+//   beam     a Hyper Beam on its way hitting the player on the game's tick, where it hit the recording's player
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { installHooks } from "./determinism/node-hooks.mjs";
@@ -86,6 +97,8 @@ const { readYamaFight, yamaRecording } = await import("../client/encounters/yama
 const { duoRoomOffsetX } = await import("../client/encounters/yama/fullFightData.js");
 const { madAngelTakeoverRules } = await import("../client/encounters/mad-angel/encounter.js");
 const { readMadAngelFight } = await import("../client/encounters/mad-angel/takeover.js");
+const { archiveGuardianTakeoverRules } = await import("../client/encounters/archive-guardian/encounter.js");
+const { readArchiveGuardianFight } = await import("../client/encounters/archive-guardian/takeover.js");
 
 const verbose = process.argv.includes("--verbose");
 const every = Number(process.argv.find((arg) => arg.startsWith("--every="))?.slice(8) ?? 10);
@@ -122,7 +135,8 @@ for (const file of files) {
   const leviathan = lines.some((line) => line.e === "npc_spawn" && line.who?.id === leviathanTakeoverRules.ids.boss);
   const yama = lines.some((line) => (line.e === "npc_spawn" || line.e === "anim") && [yamaRecording.ids.yama, yamaRecording.ids.throneYama].includes(line.who?.id));
   const madAngel = lines.some((line) => madAngelTakeoverRules.ids.forms.includes(line.who?.id));
-  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel ? every : 1) {
+  const archiveGuardian = lines.some((line) => archiveGuardianTakeoverRules.ids.forms.includes(line.who?.id));
+  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian ? every : 1) {
     let taken;
     try {
       taken = takeOverRecording(recording, T);
@@ -152,6 +166,10 @@ for (const file of files) {
     }
     if (taken.kind === madAngelTakeoverRules.kind) {
       checkMadAngel(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind === archiveGuardianTakeoverRules.kind) {
+      checkArchiveGuardian(recording, T, taken, name);
       continue;
     }
     const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
@@ -505,6 +523,64 @@ function checkMadAngel(recording, T, taken, name) {
     const inWindow = (t) => t > start + 1 && t <= Math.min(last, start + Math.max(...takeover.special.strikes));
     const gameStrikes = impacts.filter(inWindow);
     if (gameStrikes.length) count("strike", String(gameStrikes) === String(run.strikes.filter(inWindow)), `${at}: game ${gameStrikes}, run ${run.strikes}`);
+  }
+}
+
+// The Archive Guardian taken over at T: its first turn, its flight, landing and rise, the vines and a Hyper Beam in
+// the run, against what the game did.
+function checkArchiveGuardian(recording, T, taken, name) {
+  const rules = archiveGuardianTakeoverRules;
+  const takeover = taken.config.encounterConfig.options.takeover;
+  if (!takeover.begun) return;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(rules.kind).mapSquare);
+  const ticks = new Map(recording.lines.filter((line) => line.e === "tick").map((line) => [line.t, line]));
+  const meAt = (t) => toLocal(ticks.get(t)?.me?.tile);
+  const start = taken.tick;
+  const index = readArchiveGuardianFight(recording, start, rules, toLocal).index;
+  const fight = readArchiveGuardianFight(recording, Math.min(recording.lastTick, start + 20), rules, toLocal);
+  if (fight.index !== index) return; // another raid's Guardian within the window
+  const last = Math.min(recording.lastTick, start + 20, (fight.dead ?? Infinity) - 1);
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const encounter = engine.encounter;
+  const run = { turns: [], fly: null, land: null, rise: null, vines: [], beam: null };
+  for (let n = 1; start + n <= last; n++) {
+    const t = start + n;
+    const was = encounter.phase;
+    engine.advanceTick(meAt(t) ?? engine.player().position);
+    for (const clip of engine.getLastTickEvents().filter((event) => event.type === "inferno_visual").flatMap((event) => event.animations ?? [])) {
+      if (clip.actorId === "archive-guardian" && ["rocks", "slam", "mushrooms", "beam"].includes(clip.clipId)) run.turns.push({ t, turn: clip.clipId });
+      if (clip.actorId.startsWith("archive-guardian-vine") && clip.clipId === "spawn") run.vines.push(t);
+    }
+    if (was === "waking" && encounter.phase === "flying") run.fly ??= t;
+    if (was === "falling" && encounter.phase === "grounded") run.land ??= t;
+    if (was === "grounded" && encounter.phase === "flying") run.rise ??= t;
+    if (engine.damageHistory.some((hit) => hit.tick === n && hit.source === "Hyper Beam")) run.beam ??= t;
+  }
+  const at = `${name} ${T}`;
+  const within = (t) => t !== undefined && t !== null && t > start && t <= last;
+  const nextLand = fight.lands.find((t) => t > start);
+  const nextRise = fight.rises.find((t) => t > start);
+  const game = fight.turns.find(({ t, turn }) => t > start && turn !== "chase");
+  if (game && within(game.t) && !(nextLand < game.t) && !(nextRise < game.t)) {
+    const mine = run.turns[0];
+    count("turn", mine?.t === game.t, `${at}: game ${game.t} ${game.turn}, run ${mine?.t} ${mine?.turn}`);
+    if (takeover.enraged && mine) count("kind", mine.turn === game.turn, `${at}: game ${game.turn}, run ${mine.turn}`);
+  }
+  if (takeover.phase === "waking" && within(fight.fly)) count("fly", run.fly === fight.fly, `${at}: game ${fight.fly}, run ${run.fly}`);
+  if (takeover.phase === "falling" && within(nextLand)) count("land", run.land === nextLand, `${at}: game ${nextLand}, run ${run.land}`);
+  if (takeover.phase === "grounded" && !takeover.enraged && within(nextRise)) {
+    const landed = start + takeover.landedAt;
+    const enragedRise = nextRise < landed + rules.groundedTicks;
+    if (!enragedRise) count("rise", run.rise === nextRise, `${at}: game ${nextRise}, run ${run.rise}`);
+    const end = enragedRise ? nextRise : Math.min(last, run.rise ?? Infinity);
+    const gameVines = [...new Set([...fight.vines.values()].map(({ born }) => born).filter((t) => t > start && t <= end))].sort((a, b) => a - b);
+    if (!enragedRise) count("vine", String(gameVines) === String(run.vines.filter((t) => t <= end)), `${at}: game ${gameVines}, run ${run.vines}`);
+  }
+  if (takeover.beam) {
+    const lands = start + takeover.beam.landsAt;
+    const hit = recording.lines.some((line) => line.e === "hit" && line.who?.k === "me" && line.t === lands);
+    if (within(lands) && hit) count("beam", run.beam === lands, `${at}: game ${lands}, run ${run.beam}`);
   }
 }
 
