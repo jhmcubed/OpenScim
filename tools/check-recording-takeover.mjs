@@ -85,6 +85,18 @@
 //   cloud    each cloud in the air landing on the game's tick and tile
 //   hatch    each egg in the air hatching on the game's tick and tile
 //   shot     each shot in the air hitting the player on the game's tick
+//
+// For Phosani's Nightmare, every 10th tick too (--every=N), played on for up to 20 ticks, where she is awake (not
+// past her death):
+//   turn     her next turn (a standard attack or a special) on the game's tick, in her shield's or the totems' stage
+//   kind     and of the game's kind (her leave for her flowers or her surge counts as either; after another turn the
+//            order is the simulator's)
+//   form     her next change of form (her blast form, her next phase's, her desperation's) on the game's tick, where
+//            the player's hits do not decide it (the totems charged, or her blast under way)
+//   blast    her blast on the sleepwalkers on the game's tick, where none of them is still walking
+//   clawend  the end of a run of her claws on the game's tick
+//   curse    her curse wearing off on the game's tick
+//   burst    her parasite bursting out of the player on the game's tick
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { installHooks } from "./determinism/node-hooks.mjs";
@@ -111,6 +123,9 @@ const { archiveGuardianTakeoverRules } = await import("../client/encounters/arch
 const { readArchiveGuardianFight } = await import("../client/encounters/archive-guardian/takeover.js");
 const { zulrahTakeoverRules } = await import("../client/encounters/zulrah/encounter.js");
 const { readZulrahFight } = await import("../client/encounters/zulrah/takeover.js");
+const { phosanisTakeoverRules } = await import("../client/encounters/phosanis-nightmare/encounter.js");
+const { readPhosaniFight } = await import("../client/encounters/phosanis-nightmare/takeover.js");
+const { seqIds: phosaniSeqs } = await import("../client/encounters/phosanis-nightmare/ids.js");
 
 const verbose = process.argv.includes("--verbose");
 const every = Number(process.argv.find((arg) => arg.startsWith("--every="))?.slice(8) ?? 10);
@@ -149,7 +164,8 @@ for (const file of files) {
   const madAngel = lines.some((line) => madAngelTakeoverRules.ids.forms.includes(line.who?.id));
   const archiveGuardian = lines.some((line) => archiveGuardianTakeoverRules.ids.forms.includes(line.who?.id));
   const zulrah = lines.some((line) => zulrahTakeoverRules.ids.forms.includes(line.who?.id));
-  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian || zulrah ? every : 1) {
+  const phosani = lines.some((line) => phosanisTakeoverRules.ids.boss.includes(line.who?.id));
+  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian || zulrah || phosani ? every : 1) {
     let taken;
     try {
       taken = takeOverRecording(recording, T);
@@ -187,6 +203,10 @@ for (const file of files) {
     }
     if (taken.kind === zulrahTakeoverRules.kind) {
       checkZulrah(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind === phosanisTakeoverRules.kind) {
+      checkPhosani(recording, T, taken, name);
       continue;
     }
     const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
@@ -672,6 +692,96 @@ function checkZulrah(recording, T, taken, name) {
     const lands = start + landsAt;
     const hit = recording.lines.some((line) => line.e === "hit" && line.who?.k === "me" && line.t === lands);
     if (within(lands) && hit) count("shot", run.shots.has(lands), `${at}: game ${lands}, run ${[...run.shots]}`);
+  }
+}
+
+// Phosani's Nightmare taken over at T: her turns, her forms, her blast, her claws' runs, her curse and her parasite,
+// against what the game did.
+function checkPhosani(recording, T, taken, name) {
+  const rules = phosanisTakeoverRules;
+  const takeover = taken.config.encounterConfig.options.takeover;
+  if (!takeover.begun || takeover.stage === "asleep") return;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(rules.kind).mapSquare);
+  const ticks = new Map(recording.lines.filter((line) => line.e === "tick").map((line) => [line.t, line]));
+  const meAt = (t) => toLocal(ticks.get(t)?.me?.tile);
+  const start = taken.tick;
+  const end = Math.min(recording.lastTick, start + 20);
+  const index = readPhosaniFight(recording, start, rules, toLocal).index;
+  const fight = readPhosaniFight(recording, end, rules, toLocal);
+  if (fight.index !== index) return; // another kill within the window
+  const last = Math.min(end, (fight.dead ?? Infinity) - 1);
+  let later = null;
+  try {
+    later = takeOverRecording(recording, last);
+  } catch {
+    // Her death or the end of the recording: the turns are read from the fight alone.
+  }
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const encounter = engine.encounter;
+  const turnClips = new Set(Object.keys(rules.turnSeqs));
+  const boss = () => engine.worldState.actors.get("phosanis-nightmare");
+  const run = { turns: [], forms: [], blast: null, clawEnd: null, uncursed: null, burst: null };
+  let form = boss()?.npcTypeId;
+  for (let n = 1; start + n <= last; n++) {
+    const t = start + n;
+    engine.advanceTick(meAt(t) ?? engine.player().position);
+    const tickEvents = engine.getLastTickEvents();
+    for (const clip of tickEvents.filter((each) => each.type === "inferno_visual").flatMap((event) => event.animations ?? [])) {
+      if (clip.actorId !== "phosanis-nightmare") continue;
+      if (turnClips.has(clip.clipId) && encounter.stage !== "blast") {
+        const state = encounter.getSnapshot({ tick: engine.worldState.tick }).state;
+        run.turns.push({ t, kind: clip.clipId === "leave" ? (state.flowers ? "flowers" : state.surge ? "surge" : "leave") : clip.clipId });
+      } else if (clip.clipId === "blast") run.blast ??= t;
+      else if (clip.clipId === "clawRunEnd") run.clawEnd ??= t;
+    }
+    const texts = tickEvents.filter((each) => each.type === "game_message").map((event) => event.segments.map(({ text }) => text).join(""));
+    if (texts.includes(rules.messages.uncursed)) run.uncursed ??= t;
+    if (texts.some((text) => text.startsWith("The parasite bursts out of you"))) run.burst ??= t;
+    const now = boss()?.npcTypeId;
+    if (now !== undefined && now !== form) run.forms.push({ t, id: now });
+    form = now;
+  }
+  const at = `${name} ${T}`;
+  const within = (t) => t !== undefined && t !== null && t > start && t <= last;
+  // Her turns as the game had them (read where the window ends), in the phase under way.
+  if (later?.kind === rules.kind && ["shield", "totems"].includes(takeover.stage)) {
+    const then = later.config.encounterConfig.options.takeover;
+    const samePhase = then.phase === takeover.phase && then.phaseAt !== null && takeover.phaseAt !== null && last + then.phaseAt === start + takeover.phaseAt;
+    const game = samePhase ? then.turns.map((turn) => ({ ...turn, t: last + turn.t })).find(({ t }) => t > start) : null;
+    if (game && within(game.t)) {
+      const mine = run.turns[0];
+      count("turn", mine?.t === game.t, `${at}: game ${game.t} ${game.kind}, run ${mine?.t} ${mine?.kind}`);
+      // A standard attack's style is the simulator's draw (her melee where the player is beside her): only an attack
+      // against a special, and which special, is counted.
+      const sort = (kind) => (["melee", "magic", "range"].includes(kind) ? "attack" : kind === "flowers" || kind === "surge" ? (game.kind === "leave" ? "leave" : kind) : kind);
+      if (mine) count("kind", sort(mine.kind) === sort(game.kind), `${at}: game ${game.kind}, run ${mine.kind}`);
+    }
+  }
+  // Her forms, where the totems are charged or her blast is under way (else the player's hits decide them).
+  // In her blast form her blast waits on the sleepwalkers, whom the player kills: counted once they are up and none
+  // is walking.
+  const walking = takeover.walkers.length === 0 || takeover.walkers.some(({ died, absorbedAt }) => died === null && absorbedAt === null);
+  if ((takeover.stage === "blast" && (takeover.blastAt !== null || !walking)) || takeover.stage === "desperate" || (takeover.stage === "totems" && takeover.chargedAt !== null)) {
+    const forms = [...rules.ids.forms, rules.ids.blast, rules.ids.desperation];
+    const game = fight.changes.find(({ t, id }) => t > start && forms.includes(id));
+    if (game && within(game.t)) count("form", run.forms[0]?.t === game.t && run.forms[0]?.id === game.id, `${at}: game ${game.t} ${game.id}, run ${run.forms[0]?.t} ${run.forms[0]?.id}`);
+  }
+  if (takeover.stage === "blast" && !walking) {
+    const game = fight.anims.find(({ t, a }) => t > start && a === rules.seqs.blast)?.t;
+    if (within(game)) count("blast", run.blast === game, `${at}: game ${game}, run ${run.blast}`);
+  }
+  const clawEnd = fight.anims.find(({ t, a }) => t > start && a === phosaniSeqs.clawRunEnd)?.t;
+  if (within(clawEnd) && encounter.stage !== "desperate") count("clawend", run.clawEnd === clawEnd, `${at}: game ${clawEnd}, run ${run.clawEnd}`);
+  if (takeover.cursedSince !== null) {
+    const game = fight.messages.find(({ t, text }) => t > start && text.includes(rules.messages.uncursed))?.t;
+    if (within(game)) count("curse", run.uncursed === game, `${at}: game ${game}, run ${run.uncursed}`);
+  }
+  // Her parasite, where the player's cure is not still to come (21 ticks weakened, 20 not).
+  const cured = fight.messages.some(({ t, text }) => t > start && text.includes(rules.messages.weakened));
+  if (takeover.infection && !cured) {
+    const game = [...fight.minions.values()].find(({ id, born }) => rules.ids.parasites.includes(id) && born > start)?.born;
+    if (within(game)) count("burst", run.burst === game, `${at}: game ${game}, run ${run.burst}`);
   }
 }
 
