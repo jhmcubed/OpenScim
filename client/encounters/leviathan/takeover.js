@@ -358,20 +358,14 @@ export function readLeviathanTakeover(observation, { kind, toLocal, recording },
   const bar = state.boss.bar;
   if (bar?.[1] > 1 && Math.abs(barOf(hp, version.maxHp, bar[1]) - bar[0]) > 1) notes.push("boss-hitpoints-differ-from-bar");
 
-  // The enrage: on the tick its hitpoints come to it, awakened the tick after (encounter.js, isEnrageDue); its
-  // message 3 ticks after (the pathfinder's) says when, where the recording has it.
+  // The enrage: the tick its rocks fall, on the hit that brings its hitpoints to it or the tick after (OBS: post-
+  // quest on it 10 times of 17 and after it 7, its roar on the hit's tick in each; awakened after it, 5 of 5, as
+  // encounter.js has it); its message 3 ticks after (the pathfinder's) says when, where the recording has it. Not
+  // come by the tick taken over, the encounter enrages it on its first turn (awakened, the tick after: enrageTick).
   let enrageTick = null;
-  for (let t = fight.start; t <= T; t++) {
-    if (hpAt(t) <= version.enrageHp) {
-      enrageTick = t + version.enrageDelay;
-      break;
-    }
-  }
-  if (fight.enrageSaid !== null) {
-    if (enrageTick !== fight.enrageSaid - rules.pathfinderTicks) notes.push("enrage-from-message");
-    enrageTick = fight.enrageSaid - rules.pathfinderTicks;
-  }
-  if (enrageTick !== null && enrageTick > T) enrageTick = null;
+  const crossing = [...fight.ticks.keys()].find((t) => t >= fight.start && t <= T && hpAt(t) <= version.enrageHp) ?? null;
+  if (fight.enrageSaid !== null) enrageTick = fight.enrageSaid - rules.pathfinderTicks;
+  else if (crossing !== null) enrageTick = fight.rocks.find(({ t }) => t >= crossing + version.enrageDelay && t <= crossing + 1)?.t ?? null;
   const s = playFight(fight, T, version, rules, enrageTick, notes);
   const rel = (t) => (t === null || t === undefined ? null : t - T);
   const meAt = (t) => fight.ticks.get(t)?.me ?? null;
