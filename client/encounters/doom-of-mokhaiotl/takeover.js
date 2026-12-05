@@ -65,7 +65,7 @@ export function doomKindOf(observation, asked, rules) {
 
 const newDelve = (delve, at) => ({
   delve, at, boss: null, spawnAt: null, form: null, shieldUp: false, tile: null, facing: 0, dead: null,
-  anims: [], changes: [], hits: [], corners: new Map(),
+  anims: [], changes: [], hits: [], corners: new Map(), bar: null,
   larvae: new Map(), earth: new Map(), earthenShield: null,
   throws: new Map(), debris: new Map(), orbs: [], acidBlobs: [], eyes: [], fallingRocks: new Map(), meHits: [],
 });
@@ -105,6 +105,7 @@ export function readDoomRun(recording, tick, rules, toLocal) {
           d.tile = local({ x: npc.x - (rules.bossSize >> 1), y: npc.y - (rules.bossSize >> 1) });
           d.facing = npc.o ?? 0;
           d.corners.set(t, d.tile);
+          if (npc.hp) d.bar = { t, form: npc.who.id, now: npc.hp[0], width: npc.hp[1] };
         } else if (d.larvae.has(i) && npc.tile) {
           const larva = d.larvae.get(i);
           const tile = local(npc.tile);
@@ -371,6 +372,15 @@ export function readDoomTakeover(observation, { toLocal, recording }, rules) {
     else if (!shield) hp -= amount;
   }
   hp = Math.min(delve.hitpoints, Math.max(1, hp));
+  // His bar: 1 + floor(119 x hp / max), as the hitsplats have it at every tick of the public run (768) but after a
+  // shield a larva's burst broke with more than it had left (16 on 6, delve 7): the other 10 went on to him, unshown
+  // but for the bar, whose range wins. Not a bar of 0 while he lives (it reads 0 for a while after his shield).
+  const bar = d.bar;
+  if (bar && bar.t === T && bar.form === rules.ids.doom && bar.width === rules.barWidth && bar.now > 0) {
+    const low = Math.ceil(((bar.now - 1) * delve.hitpoints) / (bar.width - 1));
+    const high = bar.now === bar.width ? delve.hitpoints : Math.ceil((bar.now * delve.hitpoints) / (bar.width - 1)) - 1;
+    hp = Math.min(high, Math.max(low, hp));
+  }
 
   // The shield: its points, the beam it charges, the damage stored for him.
   let shield = null;
