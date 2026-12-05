@@ -40,6 +40,19 @@
 //   roar     the next rocks of a roar (or an enraged wave) on the game's tick, where no stun comes first
 //   strike   each of the lightning's strikes in the run on the game's sector
 //   pathfinder, tornado  each one's tile in the run the game's, tick by tick
+//
+// For Yama, every 10th tick too (--every=N), played on for up to 20 ticks (the recording's player in the first room
+// of the Judge, as the run has him):
+//   act      in phases 1 and 2, his first slot in the run on the game's tick and of its kind (an attack of its style
+//            or a melee on either side: whether he melees is where the players stand; a special, the flares,
+//            "Begone"); where the plan's flares may yet come either side of a shadow special the run draws, and may
+//            differ. The run's player does not attack: "Begone" comes only where his hitpoints were past the mark
+//   phase    the next change of phase that no hit decides (the Judge after "Begone", the return after his death, and
+//            "Begone" after a slot past the mark) on the game's tick
+//   judge    the Judge's next attack on the game's tick
+//   attack   in phase 3, his first magic or ranged attack on the game's tick and of its style (not counted where the
+//            game's is a melee)
+//   flare    each flare going off on the game's tick
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { installHooks } from "./determinism/node-hooks.mjs";
@@ -58,6 +71,8 @@ const { readAraxxorFight } = await import("../client/encounters/araxxor/takeover
 const { leviathanTakeoverRules } = await import("../client/encounters/leviathan/encounter.js");
 const { readLeviathanFight } = await import("../client/encounters/leviathan/takeover.js");
 const { lightningSectors } = await import("../client/encounters/leviathan/geometry.js");
+const { readYamaFight, yamaRecording } = await import("../client/encounters/yama/takeover.js");
+const { duoRoomOffsetX } = await import("../client/encounters/yama/fullFightData.js");
 
 const verbose = process.argv.includes("--verbose");
 const every = Number(process.argv.find((arg) => arg.startsWith("--every="))?.slice(8) ?? 10);
@@ -92,7 +107,8 @@ for (const file of files) {
   const maggotKing = lines.some((line) => line.e === "npc_spawn" && line.who?.id === maggotKingTakeoverRules.ids.king);
   const araxxor = lines.some((line) => line.e === "npc_spawn" && line.who?.id === araxxorTakeoverRules.ids.boss);
   const leviathan = lines.some((line) => line.e === "npc_spawn" && line.who?.id === leviathanTakeoverRules.ids.boss);
-  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan ? every : 1) {
+  const yama = lines.some((line) => (line.e === "npc_spawn" || line.e === "anim") && [yamaRecording.ids.yama, yamaRecording.ids.throneYama].includes(line.who?.id));
+  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama ? every : 1) {
     let taken;
     try {
       taken = takeOverRecording(recording, T);
@@ -114,6 +130,10 @@ for (const file of files) {
     }
     if (taken.kind in leviathanTakeoverRules.kinds) {
       checkLeviathan(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind === "yama_full") {
+      checkYama(recording, T, taken, name);
       continue;
     }
     const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
@@ -322,6 +342,78 @@ function checkLeviathan(recording, T, taken, name) {
   const rock = fight.rocks.find(({ t }) => t > T)?.t;
   if (rock !== undefined && rock <= Math.min(T + 20, last - 1) && rock < (fight.stuns.find((t) => t > T) ?? Infinity) && (rock < enrage || T >= enrage))
     count("roar", run.roar === rock, `${at}: game ${rock}, run ${run.roar}`);
+}
+
+// Yama taken over at T: his slots, the phases, the Judge's attacks, phase 3's attacks and the flares in the run,
+// against what the game did.
+function checkYama(recording, T, taken, name) {
+  const R = yamaRecording;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
+  const ticks = new Map(recording.lines.filter((line) => line.e === "tick").map((line) => [line.t, line]));
+  const intoFirstRoom = (tile) => (tile && tile[0] >= duoRoomOffsetX ? [tile[0] - duoRoomOffsetX, tile[1]] : tile);
+  const meAt = (t) => intoFirstRoom(toLocal(ticks.get(t)?.me?.tile));
+  const fight = readYamaFight(recording, recording.lastTick, toLocal);
+  const start = taken.tick;
+  const last = Math.min(recording.lastTick, fight.death ?? Infinity);
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const full = engine.encounter.full;
+  const startPhase = full.phase;
+  const pastMark = full.pastMark;
+  const styleOf = (attackKind) => (attackKind === "melee_crush" ? "melee" : attackKind === "range_shadow" ? "range" : attackKind === "magic_fire" ? "magic" : null);
+  const run = { acts: [], phase: null, judge: null, attack: null, blasts: [] };
+  for (let n = 1; n <= 20 && start + n < last; n++) {
+    const t = start + n;
+    engine.advanceTick(meAt(t) ?? engine.player().position);
+    const events = engine.getLastTickEvents();
+    const state = engine.worldState.actors.get("yama")?.state;
+    const kind = state?.latestAttackTick === n ? state.latestAttackKind : null;
+    if (kind && full.phase !== "p3") run.acts.push(kind === "fireball" ? { t, kind: "flares" } : { t, kind: "auto", style: styleOf(kind) });
+    if (kind && full.phase === "p3" && run.attack === null && (kind === "magic_fire" || kind === "range_shadow")) run.attack = { t, style: styleOf(kind) };
+    for (const { actorId, clipId } of events.filter((event) => event.type === "colosseum_visual").flatMap((event) => event.animations)) {
+      if (actorId === "yama" && ["p1special", "p2special", "begone"].includes(clipId)) run.acts.push({ t, kind: clipId === "begone" ? "begone" : "special" });
+      if (actorId === "yama-judge" && clipId === "attack") run.judge ??= t;
+    }
+    for (const event of events) if (event.type === "voidflare_exploded") run.blasts.push(t);
+    if (run.phase === null && full.phase !== startPhase) run.phase = { t, phase: full.phase };
+  }
+  const at = `${name} ${T}`;
+  const kindAt = (t) => {
+    const anims = fight.anims.get(t) ?? [];
+    const spots = fight.spots.get(t) ?? [];
+    if (anims.includes(R.seqs.p1special) || anims.includes(R.seqs.p2special)) return { kind: "special" };
+    if (anims.includes(R.seqs.melee)) return { kind: "auto", style: "melee" };
+    if (anims.includes(R.seqs.auto)) {
+      const style = spots.map((id) => R.autoSpots[id]).find(Boolean);
+      return style ? { kind: "auto", style } : { kind: "flares" };
+    }
+    if (anims.includes(R.seqs.begone)) return { kind: "begone" };
+    return null;
+  };
+  const within = (t) => t !== undefined && t !== null && t > start && t <= Math.min(start + 20, last - 1);
+  if (startPhase === "p1" || startPhase === "p2") {
+    let game = null;
+    for (let t = start + 1; within(t) && !game; t++) if (kindAt(t)) game = { t, ...kindAt(t) };
+    const mine = run.acts.sort((a, b) => a.t - b.t)[0];
+    if (game && (game.kind !== "begone" || pastMark))
+      count("act", mine?.t === game.t && mine.kind === game.kind && (game.kind !== "auto" || game.style === "melee" || mine.style === "melee" || mine.style === game.style), `${at}: game ${game.t} ${game.kind} ${game.style ?? ""}, run ${mine?.t} ${mine?.kind} ${mine?.style ?? ""}`);
+  }
+  // The game's next change of phase: "Begone", a Judge, his death, the return; counted where no hit decides it.
+  const back = (judge) => fight.teleports.map(([t]) => t).find((t) => judge.death !== null && t > judge.death);
+  const changes = [...fight.begones.map((t) => [t, pastMark]), ...fight.judges.flatMap((judge) => [[judge.spawn, true], [judge.death, false], [back(judge), true]])].filter(([t]) => within(t)).sort((a, b) => a[0] - b[0]);
+  if (changes.length && changes[0][1]) count("phase", run.phase?.t === changes[0][0], `${at}: game ${changes[0][0]}, run ${run.phase?.t} ${run.phase?.phase ?? ""}`);
+  const judge = fight.judges.find((one) => one.spawn <= start && (one.death === null || one.death > start));
+  const next = judge?.attacks.find(([t]) => t > start)?.[0];
+  if (judge && within(next) && (judge.death === null || next < judge.death)) count("judge", run.judge === next, `${at}: game ${next}, run ${run.judge}`);
+  if (startPhase === "p3") {
+    let game = null;
+    for (let t = start + 1; within(t) && !game; t++) if (kindAt(t)?.kind === "auto") game = { t, ...kindAt(t) };
+    if (game && game.style !== "melee") count("attack", run.attack?.t === game.t && run.attack.style === game.style, `${at}: game ${game.t} ${game.style}, run ${run.attack?.t} ${run.attack?.style}`);
+  }
+  for (const flare of fight.flares.values()) {
+    const blast = recording.lines.find((line) => line.e === "anim" && line.who?.id === R.ids.flare && line.a === R.seqs.flareBlast && line.t >= flare.spawn && line.t <= flare.spawn + 30 && fight.flares.get(line.who.i) === flare)?.t;
+    if (flare.spawn <= start && within(blast)) count("flare", run.blasts.includes(blast), `${at}: game ${blast}, run ${run.blasts}`);
+  }
 }
 
 for (const [name, { same, all, differ }] of Object.entries(totals)) {
