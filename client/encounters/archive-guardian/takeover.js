@@ -205,9 +205,13 @@ export function readArchiveGuardianTakeover(observation, { toLocal, recording },
   // to it. Till then a bigger team's are what the bars show (OBS: a bar of width w shows 1 + (w - 1) x its share,
   // rounded down), the bar on the ground taken only once it shows its hitpoints (OBS: empty, from the shield, for
   // the first few ticks after it lands).
+  // Enraged, the hit that breaks its shield may come on the tick it changes form (OBS: on the hit's tick or the next,
+  // with no fall): that tick's hits are the shield's.
   const formAt = (t) => fight.ticks.get(t)?.bossId;
+  const brokenEnraged = new Set(fight.lands.filter((land) => formAt(land - 1) === rules.ids.flying && fight.ticks.get(land - 1)?.bar?.[0] > 0));
+  const sideAt = (t) => (formAt(t) === rules.ids.flying || brokenEnraged.has(t) ? rules.ids.flying : formAt(t));
   const lost = (from, to, form) =>
-    fight.hits.filter(([t]) => t > from && t <= to && formAt(t) === form).reduce((sum, [, amount, type]) => sum + (type === healHitsplatType ? -amount : amount), 0);
+    fight.hits.filter(([t]) => t > from && t <= to && sideAt(t) === form).reduce((sum, [, amount, type]) => sum + (type === healHitsplatType ? -amount : amount), 0);
   const firstLand = fight.lands[0];
   const teamShield = fight.fly !== null && firstLand !== undefined && firstLand <= at ? lost(fight.fly - 1, firstLand - 1, rules.ids.flying) : null;
   const scale = teamShield ? rules.shieldHitpoints / teamShield : team <= 2 && fight.fly !== null ? 1 : null;
