@@ -7,25 +7,27 @@
 //   22   a sweep drawn to her right: across to her left on 28, a cleave on 34 and on 40 (the same sequence again: not
 //        sent, the dust alone), her reset on 46; the player stands west of her, then south-west
 //   52   swings on 52, 58 and 64
-//   70   the blast: the ball to 44,38 landing on 76, bounced back (the player on it from 75), thrown again to 44,40
-//        landing on 82 and exploding (the player not on it); swings on 76, 82 and 88 meanwhile
+//   70   the blast: the ball to 44,38 landing on 76, bounced back (the player beside it from 69, on it from 75),
+//        thrown again to 44,40 landing on 82 and exploding (the player not on it); swings on 76, 82 and 88 meanwhile
 //   94   swings on 94 and 100
 //   106  her smite (the round's third), the strike on 112: Protect from Magic switched on that tick
-//   118  "...!" at 320 (hit for 205 on 60, 20 by the ball on 78 and 210 on 100), an enraged sweep drawn to her left on 122, a cleave every 4
-//        ticks; she dies on 140
+//   118  "...!" at 320 (hit for 205 on 60, 20 by the ball on 78 and 210 on 108, after her smite), an enraged sweep
+//        drawn to her left on 122, a cleave every 4 ticks; she dies on 140
 // The player attacks her on 103 and 107 (not after the strike).
 export const ids = { angel: 16305, asleep: 16306, waking: 16307 };
 const world = ([x, y]) => ({ x: x + 39 * 64, y: y + 34 * 64, p: 0 });
 const lastTick = 141;
 export const angelStart = [36, 39];
 
-// The player: east of her, then west (from 21), south-west (from 31), on the ball's first tile from 75 to 77, back
-// east from 78.
-export const meAt = (t) => (t >= 78 ? [40, 40] : t >= 75 ? [44, 38] : t >= 31 ? [34, 37] : t >= 21 ? [34, 40] : [40, 40]);
+// The player: east of her, then west (from 21), south-west (from 31), running east under her from 66 to two tiles from
+// the ball's first tile by 69, on it from 75 to 77, back east by 79 (a tile or two a tick, as a run can follow).
+const walks = { 66: [36, 37], 67: [38, 37], 68: [40, 38], 78: [42, 39] };
+export const meAt = (t) =>
+  walks[t] ?? (t >= 79 ? [40, 40] : t >= 75 ? [44, 38] : t >= 69 ? [42, 38] : t >= 31 ? [34, 37] : t >= 21 ? [34, 40] : [40, 40]);
 export const angelAt = () => angelStart;
 export const ballTiles = [[44, 38], [44, 40]];
 export const swings = [4, 10, 16, 52, 58, 64, 76, 82, 88, 94, 100];
-const hits = { 60: 205, 100: 210 };
+const hits = { 60: 205, 108: 210 };
 
 export function writeMadAngelFight() {
   const lines = [{ t: 0, c: 0, e: "header", format: 6, label: "Mad Angel", area: "Mad Angel", revision: 243, recorder: "outside" }];
@@ -45,8 +47,8 @@ export function writeMadAngelFight() {
   // The sweep: draw right (14429), across (14431), cleave left (14434), the same again (not sent), reset left (14436).
   at(22, "anim", { who: angel(ids.angel), a: 14429 });
   at(28, "anim", { who: angel(ids.angel), a: 14431, o: 512 });
-  at(34, "anim", { who: angel(ids.angel), a: 14434, o: 0 });
-  at(46, "anim", { who: angel(ids.angel), a: 14436, o: 0 });
+  at(34, "anim", { who: angel(ids.angel), a: 14434, o: 512 });
+  at(46, "anim", { who: angel(ids.angel), a: 14436, o: 512 });
   for (const c of [28, 34, 40, 46]) at(c, "gfx", { id: 2184, ...world([36, 38]) });
   // The blast.
   at(70, "anim", { who: angel(ids.angel), a: 14443 });
