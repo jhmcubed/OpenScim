@@ -33,6 +33,10 @@ import { RecordingError, healHitsplatType } from "../../engine/gameRecording.js"
 // OBS 9 public fights (outside.wiki, 12/05/2026): she is up 3 ticks after waking from sleep (6 of 6) but 5 after waking
 // again from her remains in a trip (3 of 3); her first swing the tick after, either way.
 const awakeFromRemainsTicks = 5;
+// OBS 9 public fights: after an enraged blast her next turn (a special) comes 3 ticks after the ball's last landing, 2
+// after the blast is over (7 of 7, each bounced three times: her swings' beat too); the simulator has it a tick later
+// (encounter.js, nextTurnAfterSpecialTicks). A run that takes over after one has ended takes the game's.
+const enragedBlastNextTicks = 2;
 
 const isAngel = (who, rules) => who?.k === "npc" && rules.ids.forms.includes(who.id);
 const magicOn = (prayers) => (prayers ?? []).includes("PROTECT_FROM_MAGIC");
@@ -199,7 +203,7 @@ export function readMadAngelTakeover(observation, { toLocal, recording }, rules)
   const endSpecial = (t) => {
     const name = special.name;
     special = null;
-    if (name !== "blast" || enraged) nextAt = Math.max(nextAt, t + rules.nextTurnAfterSpecialTicks[name]);
+    if (name !== "blast" || enraged) nextAt = Math.max(nextAt, t + (name === "blast" ? enragedBlastNextTicks : rules.nextTurnAfterSpecialTicks[name]));
   };
   for (let t = fight.fightStart; t <= at; t++) {
     // Her turn (the NPCs' step of the tick): a special over, then what she does.
