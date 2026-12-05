@@ -12,7 +12,7 @@
 //        (enraged from 106: every 4), 113; 117 his gaze, not avoided (it hits the player on 122); 123; 127 his gas
 //        (two spits, 127 and 130 as before, gone on 143 and 144); 133, 137
 //   21   the player's hits on him, 20 every 5 ticks; the 25th, of 5, kills him on 141
-export const ids = { asleep: 12167, boss: 12191, gas: 12198 };
+export const ids = { asleep: 12167, boss: 12191, dying: 12192, gas: 12198 };
 const origin = [47 * 64, 100 * 64];
 const world = ([x, y]) => ({ x: x + origin[0], y: y + origin[1], p: 0 });
 export const lastTick = 160;
@@ -44,7 +44,9 @@ export const gazeHit = 122;
 const barOf = (hp, max, width) => (hp <= 0 ? 0 : 1 + Math.floor(((width - 1) * hp) / max));
 
 // `barMax`: the hitpoints his health bar is drawn against (the awakened's 1,697 makes it an awakened kill's).
-export function writeDukeFight({ barMax = maxHp } = {}) {
+// `diesAsDying`: his death line on the form he dies as (12192), his change to it on the same tick, as the game wrote
+// one of the kills recorded.
+export function writeDukeFight({ barMax = maxHp, diesAsDying = false } = {}) {
   const lines = [{ t: 0, c: 0, e: "header", format: 6, label: "Duke Sucellus", revision: 243, recorder: "outside", area: "Duke Sucellus" }];
   const line = (t, e, fields) => lines.push({ t, c: t * 30, e, ...fields });
   const events = new Map();
@@ -86,7 +88,10 @@ export function writeDukeFight({ barMax = maxHp } = {}) {
     at(end + 4, "npc_gone", { who, ...world(vent) });
   }
   for (const [t, amount] of mine) at(t, "hit", { who: boss(t), type: 16, amount });
-  at(died, "death", { who: boss(died) });
+  if (diesAsDying) {
+    at(died, "death", { who: { ...boss(died), id: ids.dying } });
+    at(died, "npc_changed", { who: { ...boss(died), id: ids.dying }, from: ids.boss });
+  } else at(died, "death", { who: boss(died) });
   at(died + 1, "anim", { who: boss(died + 1), a: 10181, o: 0 });
   line(0, "scene", { baseX: 0, baseY: 0, plane: 0, instance: true, regions: [12132] });
   for (const [skill, level] of [["ATTACK", 99], ["STRENGTH", 99], ["DEFENCE", 99], ["RANGED", 99], ["MAGIC", 99], ["HITPOINTS", 99], ["PRAYER", 77], ["AGILITY", 70]])

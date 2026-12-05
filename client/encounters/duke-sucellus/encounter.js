@@ -602,7 +602,9 @@ export const dukeTakeoverRules = {
   kinds: { [dukeKind]: versions.postQuest, [dukeAwakenedKind]: versions.awakened },
   defaultKind: dukeKind,
   mapSquare: dukeMapSquare,
-  ids,
+  // OBS (Outside): the form he dies as. He changes to it from 12191 as he dies; when the change lands on the tick
+  // of his death the game's death line has this id (one kill of three).
+  ids: { ...ids, dying: 12192 },
   seqs,
   projectiles: { magic: spots.magicProjectile, gas: spots.gasProjectile },
   // OBS (Outside): the game's messages as the last of the poison shows on him and as a gaze is avoided.
