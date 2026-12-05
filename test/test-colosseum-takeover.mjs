@@ -41,6 +41,7 @@ function playOn(T, count) {
   assert.equal(taken.kind, "colosseum");
   assert.equal(taken.tick, 22);
   assert.deepEqual([taken.config.startPosition, taken.config.carriedPlayer.hp], [meAt(22), hpAt(22)]);
+  assert.deepEqual(engine.encounter.getDefaultPlayerStart(), meAt(22));
   assert.ok(taken.notes.includes("wave-restarted"));
   assert.deepEqual(engine.encounter.modifiers, { blasphemy: 1 });
   assert.deepEqual(seen[1], { phase: "active", monsters: ["archer 28,37", "berserker 29,38", "seer 30,37", "shaman 40,35"] });
