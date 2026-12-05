@@ -26,8 +26,9 @@
 //   226  the shield raised, up on 228; demonbane hits of 100 on 230 to 246; broken on 247 (12420), rocks falling;
 //        burrowed on 252, the rocks standing on 253; the player to 40,30 on 250
 //   255  the eye on 37,31: he zooms there on 258 and 259; 269 the eye on 37,31 again (he stays); he surfaces on 278
-//   283  an orb; the earth up on 284 (25 tiles), the shockwaves on 305, 307 and 309; 288 an orb, 293 a rock (on
-//        40,30 on 302, the player to 41,30), held through the shockwaves to 310: an orb, 315 an orb; he dies on 318
+//   283  an orb; the earth up on 284 (25 tiles), the shockwaves on 305, 307 and 309; 288 an orb, 293 a rock
+//        (bursting on 299 as the player steps onto one of its pieces, 39,29: it stands on 40,30, where they stood,
+//        on 302), held through the shockwaves to 310: an orb, 315 an orb; he dies on 318
 export const deepOrigin = [53 * 64, 100 * 64];
 export const firstOrigin = [20 * 64, 149 * 64];
 export const ids = { doom: 14707, shielded: 14708, burrowed: 14709, larva: 14710, rangedLarva: 14711, magicLarva: 14712, meleeLarva: 14713, earth: 14714, earthenShield: 14715 };
@@ -64,8 +65,8 @@ export function meAt(t) {
   if (t < 188) return [35, 28];
   if (t < 215) return [31, 28];
   if (t < 250) return [32, 28];
-  if (t < 302) return [40, 30];
-  return [41, 30];
+  if (t < 299) return [40, 30];
+  return [39, 29];
 }
 // His corner: in the middle, but for delve 5's zoom (4 tiles a tick, diagonally to 35,29).
 export function bossCornerAt(t) {
@@ -120,14 +121,15 @@ export function writeDoomRun() {
   anim(delve5.surfaced, seq.emerge);
 
   // Rocks: thrown at the tile beside him towards the player, bursting 7 ticks on (6 from delve 5), standing 3 after
-  // on the player's tile, their orbs (90, 120 and 150 cycles) leaving from the pieces.
+  // on the player's tile of the tick before the burst (OBS), their orbs (90, 120 and 150 cycles) leaving from the
+  // pieces.
   const standing = new Set();
   for (const delve of [delve4, delve5]) {
     for (const { t, style, charge, fires } of delve.rocks) {
       anim(t, seq.rock);
       at(t, "proj", { id: style === "range" ? 3384 : 3385, start: drawn(t), target: world([31, 34]), startCycle: t * 30 + 60, endCycle: t * 30 + (delve === delve4 ? 210 : 180) });
       const burst = t + (delve === delve4 ? 7 : 6);
-      const marked = meAt(burst);
+      const marked = meAt(burst - 1);
       const pieces = [marked, [marked[0] - 1, marked[1] - 1], [marked[0] + 2, marked[1] + 1], [marked[0] - 2, marked[1] + 2]];
       for (const tile of pieces) at(burst, "proj", { id: 3388, start: world([31, 34]), target: world(tile), startCycle: burst * 30, endCycle: burst * 30 + 66 });
       if (burst + 3 <= delve.died) {

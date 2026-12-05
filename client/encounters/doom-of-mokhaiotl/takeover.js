@@ -454,7 +454,8 @@ export function readDoomTakeover(observation, { toLocal, recording }, rules) {
       if (burstAt > T) throws.push({ burstAt: rel(burstAt), style, at, index });
       else if (burstAt + 3 > T) {
         const pieces = d.debris.get(burstAt) ?? [];
-        const me = run.me.get(burstAt) ?? run.me.get(burstAt - 1);
+        // OBS: the rock stands where the player was the tick before its pieces show (37 of 37).
+        const me = run.me.get(burstAt - 1) ?? run.me.get(burstAt);
         const marked = pieces.find((tile) => me && keyOf(tile) === keyOf(me)) ?? pieces[0] ?? me;
         const ordered = marked ? [marked, ...pieces.filter((tile) => keyOf(tile) !== keyOf(marked))] : pieces;
         if (marked) landings.push({ landAt: rel(burstAt + 3), style, marked, pieces: ordered, index });
