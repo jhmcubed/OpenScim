@@ -68,7 +68,9 @@
 // For the Archive Guardian, every 10th tick too (--every=N), played on for up to 20 ticks, where its fight has begun
 // (the run's player alone: a raid's others are not in it, and the run's does not attack):
 //   turn     its first turn in the run (rocks, a slam, mushrooms, a Hyper Beam) on the game's tick, where the game's
-//            Guardian did not land or rise first; enraged, its kind too (mushrooms and the beam in turn)
+//            Guardian did not land or rise first; enraged, its kind too (mushrooms and the beam in turn). Not counted
+//            where the run's Guardian chased its lone player first and the game's did not (refused
+//            turn-after-run-chase): its target was another raider, nearer it
 //   fly      its flight after its waking on the game's tick
 //   land     a fall under way ending on the game's tick
 //   rise     its rise from the ground on the game's tick (not where it rose enraged: the game's waits for a vine's
@@ -544,13 +546,14 @@ function checkArchiveGuardian(recording, T, taken, name) {
   const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
   engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
   const encounter = engine.encounter;
-  const run = { turns: [], fly: null, land: null, rise: null, vines: [], beam: null };
+  const run = { turns: [], chases: [], fly: null, land: null, rise: null, vines: [], beam: null };
   for (let n = 1; start + n <= last; n++) {
     const t = start + n;
     const was = encounter.phase;
     engine.advanceTick(meAt(t) ?? engine.player().position);
     for (const clip of engine.getLastTickEvents().filter((event) => event.type === "inferno_visual").flatMap((event) => event.animations ?? [])) {
       if (clip.actorId === "archive-guardian" && ["rocks", "slam", "mushrooms", "beam"].includes(clip.clipId)) run.turns.push({ t, turn: clip.clipId });
+      if (clip.actorId === "archive-guardian" && clip.clipId === "chase") run.chases.push(t);
       if (clip.actorId.startsWith("archive-guardian-vine") && clip.clipId === "spawn") run.vines.push(t);
     }
     if (was === "waking" && encounter.phase === "flying") run.fly ??= t;
@@ -563,7 +566,11 @@ function checkArchiveGuardian(recording, T, taken, name) {
   const nextLand = fight.lands.find((t) => t > start);
   const nextRise = fight.rises.find((t) => t > start);
   const game = fight.turns.find(({ t, turn }) => t > start && turn !== "chase");
-  if (game && within(game.t) && !(nextLand < game.t) && !(nextRise < game.t)) {
+  // The run's player is alone: where its Guardian chased him and the game's did not (its target another raider, nearer
+  // it), the chase puts its turn off (chaseAttackDelay), and the turn is not counted.
+  const ranAfter = run.chases.some((t) => t <= (run.turns[0]?.t ?? Infinity)) && !fight.turns.some(({ t, turn }) => turn === "chase" && t > start && t < (game?.t ?? -Infinity));
+  if (game && within(game.t) && !(nextLand < game.t) && !(nextRise < game.t) && ranAfter) refused["turn-after-run-chase"] = (refused["turn-after-run-chase"] ?? 0) + 1;
+  else if (game && within(game.t) && !(nextLand < game.t) && !(nextRise < game.t)) {
     const mine = run.turns[0];
     count("turn", mine?.t === game.t, `${at}: game ${game.t} ${game.turn}, run ${mine?.t} ${mine?.turn}`);
     if (takeover.enraged && mine) count("kind", mine.turn === game.turn, `${at}: game ${game.turn}, run ${mine.turn}`);
