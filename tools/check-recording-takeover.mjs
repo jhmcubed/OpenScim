@@ -97,6 +97,15 @@
 //   clawend  the end of a run of her claws on the game's tick
 //   curse    her curse wearing off on the game's tick
 //   burst    her parasite bursting out of the player on the game's tick
+//
+// For the Corrupted Hunllef, every 10th tick too (--every=N), played on for up to 20 ticks, from the player's coming
+// into his room (not past his death):
+//   attack   his next attack on the game's tick, and of the game's style (ranged, or magic with or without the
+//            prayer disabled; his tornadoes)
+//   switch   his switch of style under way (after his fourth attack) on the game's tick, to the game's style
+//   tornado  his tornadoes coming and going on the game's ticks
+//   floor    the floor's pattern under way burning and clearing on the game's ticks, where his hitpoints stay in
+//            their third
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { installHooks } from "./determinism/node-hooks.mjs";
@@ -126,6 +135,8 @@ const { readZulrahFight } = await import("../client/encounters/zulrah/takeover.j
 const { phosanisTakeoverRules } = await import("../client/encounters/phosanis-nightmare/encounter.js");
 const { readPhosaniFight } = await import("../client/encounters/phosanis-nightmare/takeover.js");
 const { seqIds: phosaniSeqs } = await import("../client/encounters/phosanis-nightmare/ids.js");
+const { corruptedHunllefTakeoverRules } = await import("../client/encounters/corrupted-hunllef/encounter.js");
+const { readHunllefFight } = await import("../client/encounters/corrupted-hunllef/takeover.js");
 
 const verbose = process.argv.includes("--verbose");
 const every = Number(process.argv.find((arg) => arg.startsWith("--every="))?.slice(8) ?? 10);
@@ -165,7 +176,8 @@ for (const file of files) {
   const archiveGuardian = lines.some((line) => archiveGuardianTakeoverRules.ids.forms.includes(line.who?.id));
   const zulrah = lines.some((line) => zulrahTakeoverRules.ids.forms.includes(line.who?.id));
   const phosani = lines.some((line) => phosanisTakeoverRules.ids.boss.includes(line.who?.id));
-  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian || zulrah || phosani ? every : 1) {
+  const hunllef = lines.some((line) => corruptedHunllefTakeoverRules.ids.boss.includes(line.who?.id));
+  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian || zulrah || phosani || hunllef ? every : 1) {
     let taken;
     try {
       taken = takeOverRecording(recording, T);
@@ -207,6 +219,10 @@ for (const file of files) {
     }
     if (taken.kind === phosanisTakeoverRules.kind) {
       checkPhosani(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind === corruptedHunllefTakeoverRules.kind) {
+      checkHunllef(recording, T, taken, name);
       continue;
     }
     const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
@@ -783,6 +799,75 @@ function checkPhosani(recording, T, taken, name) {
     const game = [...fight.minions.values()].find(({ id, born }) => rules.ids.parasites.includes(id) && born > start)?.born;
     if (within(game)) count("burst", run.burst === game, `${at}: game ${game}, run ${run.burst}`);
   }
+}
+
+// The Corrupted Hunllef taken over at T: his attacks, his switches, his tornadoes and the floor, against what the game did.
+function checkHunllef(recording, T, taken, name) {
+  const rules = corruptedHunllefTakeoverRules;
+  const takeover = taken.config.encounterConfig.options.takeover;
+  if (!takeover.begun) return;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(rules.kind).mapSquare);
+  const ticks = new Map(recording.lines.filter((line) => line.e === "tick").map((line) => [line.t, line]));
+  const meAt = (t) => toLocal(ticks.get(t)?.me?.tile);
+  const start = taken.tick;
+  const fight = readHunllefFight(recording, Math.min(recording.lastTick, start + 20), rules, toLocal);
+  const last = Math.min(recording.lastTick, start + 20, (fight.dead ?? Infinity) - 1);
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const encounter = engine.encounter;
+  const kindOfShot = { [rules.projectiles.range]: "range", [rules.projectiles.magic]: "magic", [rules.projectiles.disable]: "disable" };
+  const run = { attacks: [], switches: [], born: [], gone: [], burn: null, clear: null };
+  const seen = new Set(engine.worldState.actors.keys());
+  const floorKeys = () => new Set(encounter.floor.keys());
+  let before = { keys: floorKeys(), damage: [...encounter.floor.values()].some(({ state }) => state === "damage") };
+  for (let n = 1; start + n <= last; n++) {
+    const t = start + n;
+    engine.advanceTick(meAt(t) ?? engine.player().position);
+    const visuals = engine.getLastTickEvents().filter((each) => each.type === "inferno_visual");
+    const shot = visuals.flatMap((event) => event.projectiles ?? []).map((p) => kindOfShot[p.spotAnimId]).find(Boolean);
+    for (const clip of visuals.flatMap((event) => event.animations ?? [])) {
+      if (clip.actorId !== "corrupted-hunllef") continue;
+      if (clip.clipId === "attack") run.attacks.push({ t, kind: shot ?? null });
+      else if (clip.clipId === "tornado") run.attacks.push({ t, kind: "tornado" });
+      else if (clip.clipId === "switchMagic" || clip.clipId === "switchRange") run.switches.push({ t, to: clip.clipId === "switchMagic" ? "magic" : "range" });
+    }
+    for (const id of engine.worldState.actors.keys()) if (!seen.has(id) && id.startsWith("hunllef-tornado-")) run.born.push(t);
+    for (const id of seen) if (id.startsWith("hunllef-tornado-") && !engine.worldState.actors.has(id)) run.gone.push(t);
+    seen.clear();
+    for (const id of engine.worldState.actors.keys()) seen.add(id);
+    const damage = [...encounter.floor.values()].some(({ state }) => state === "damage");
+    const keys = floorKeys();
+    if (!before.damage && damage) run.burn ??= t;
+    if (before.damage && [...before.keys].some((key) => !keys.has(key) || encounter.floor.get(key).state === "warning")) run.clear ??= t;
+    before = { keys, damage };
+  }
+  const at = `${name} ${T}`;
+  const within = (t) => t !== undefined && t !== null && t > start && t <= last;
+  const game = fight.attacks.find(({ t }) => t > start);
+  if (game && within(game.t)) {
+    const mine = run.attacks[0];
+    count("attack", mine?.t === game.t, `${at}: game ${game.t} ${game.kind}, run ${mine?.t} ${mine?.kind}`);
+    // The prayer-disabling magic is the simulator's draw: magic either way is counted as magic.
+    const style = (kind) => (kind === "disable" ? "magic" : kind);
+    if (mine) count("kind", style(mine.kind) === style(game.kind), `${at}: game ${game.kind}, run ${mine.kind}`);
+  }
+  // His switch where it is under way (after his fourth): after one of the run's own, the timing is the simulator's.
+  const gameSwitch = fight.switches.find(({ t }) => t > start);
+  if (gameSwitch && within(gameSwitch.t) && takeover.switchAt !== null) count("switch", run.switches[0]?.t === gameSwitch.t && run.switches[0]?.to === gameSwitch.to, `${at}: game ${gameSwitch.t} ${gameSwitch.to}, run ${run.switches[0]?.t} ${run.switches[0]?.to}`);
+  // His tornadoes summoned or out at T: their coming and going.
+  const born = [...fight.tornadoes.values()].map(({ born }) => born).filter((t) => t > start).sort((a, b) => a - b)[0];
+  if (within(born) && takeover.summonAt !== null) count("tornado", run.born[0] === born, `${at}: came game ${born}, run ${run.born[0]}`);
+  const gone = [...fight.tornadoes.values()].filter(({ born: b }) => b <= start).map(({ gone: g }) => g).filter((t) => t !== null && t > start).sort((a, b) => a - b)[0];
+  if (within(gone)) count("tornado", run.gone[0] === gone, `${at}: went game ${gone}, run ${run.gone[0]}`);
+  // The floor's pattern under way: its burning and its clearing, where his hitpoints stay in their third (the player's
+  // hits, which the run does not have, change its lengths).
+  const hpAt = (t) => rules.hitpoints - fight.hits.filter((hit) => hit.t <= t).reduce((sum, { amount }) => sum + amount, 0);
+  const third = (t) => rules.phaseShares.filter((share) => hpAt(t) / rules.hitpoints <= share).length;
+  const steady = (t) => third(t) === third(start);
+  const burn = fight.patterns.find(({ t, state }) => t > start && state === "damage")?.t;
+  if (within(burn) && steady(burn) && takeover.floor.some(({ state }) => state === "warning")) count("floor", run.burn === burn, `${at}: burns game ${burn}, run ${run.burn}`);
+  const clear = fight.patterns.find(({ t, state }) => t > start && state === "warning")?.t;
+  if (within(clear) && steady(clear) && takeover.floor.some(({ state }) => state === "damage")) count("floor", run.clear === clear, `${at}: clears game ${clear}, run ${run.clear}`);
 }
 
 for (const [name, { same, all, differ }] of Object.entries(totals)) {
