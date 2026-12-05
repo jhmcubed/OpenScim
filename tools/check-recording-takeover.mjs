@@ -75,6 +75,16 @@
 //            tick, the simulator's rises at once)
 //   vine     the ticks the vines grow on, the game's (one a player) and the run's, to its rise
 //   beam     a Hyper Beam on its way hitting the player on the game's tick, where it hit the recording's player
+//
+// For Zulrah, every 10th tick too (--every=N), played on for up to 20 ticks, where its fight has begun (not past its
+// death):
+//   act      its first action in the run (a shot, venom, an egg, a slam or its dive) on the game's tick, and of the
+//            game's kind (the simulator's list of a phase may differ from the game's: takeover.js)
+//   emerge   its next surfacing on the game's tick, where its dive comes next or is under way; and in the game's form
+//            and place (place) where the rotation was known
+//   cloud    each cloud in the air landing on the game's tick and tile
+//   hatch    each egg in the air hatching on the game's tick and tile
+//   shot     each shot in the air hitting the player on the game's tick
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { installHooks } from "./determinism/node-hooks.mjs";
@@ -99,6 +109,8 @@ const { madAngelTakeoverRules } = await import("../client/encounters/mad-angel/e
 const { readMadAngelFight } = await import("../client/encounters/mad-angel/takeover.js");
 const { archiveGuardianTakeoverRules } = await import("../client/encounters/archive-guardian/encounter.js");
 const { readArchiveGuardianFight } = await import("../client/encounters/archive-guardian/takeover.js");
+const { zulrahTakeoverRules } = await import("../client/encounters/zulrah/encounter.js");
+const { readZulrahFight } = await import("../client/encounters/zulrah/takeover.js");
 
 const verbose = process.argv.includes("--verbose");
 const every = Number(process.argv.find((arg) => arg.startsWith("--every="))?.slice(8) ?? 10);
@@ -136,7 +148,8 @@ for (const file of files) {
   const yama = lines.some((line) => (line.e === "npc_spawn" || line.e === "anim") && [yamaRecording.ids.yama, yamaRecording.ids.throneYama].includes(line.who?.id));
   const madAngel = lines.some((line) => madAngelTakeoverRules.ids.forms.includes(line.who?.id));
   const archiveGuardian = lines.some((line) => archiveGuardianTakeoverRules.ids.forms.includes(line.who?.id));
-  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian ? every : 1) {
+  const zulrah = lines.some((line) => zulrahTakeoverRules.ids.forms.includes(line.who?.id));
+  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian || zulrah ? every : 1) {
     let taken;
     try {
       taken = takeOverRecording(recording, T);
@@ -170,6 +183,10 @@ for (const file of files) {
     }
     if (taken.kind === archiveGuardianTakeoverRules.kind) {
       checkArchiveGuardian(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind === zulrahTakeoverRules.kind) {
+      checkZulrah(recording, T, taken, name);
       continue;
     }
     const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
@@ -581,6 +598,80 @@ function checkArchiveGuardian(recording, T, taken, name) {
     const lands = start + takeover.beam.landsAt;
     const hit = recording.lines.some((line) => line.e === "hit" && line.who?.k === "me" && line.t === lands);
     if (within(lands) && hit) count("beam", run.beam === lands, `${at}: game ${lands}, run ${run.beam}`);
+  }
+}
+
+// Zulrah taken over at T: its actions, its surfacing, and what was in the air, against what the game did.
+function checkZulrah(recording, T, taken, name) {
+  const rules = zulrahTakeoverRules;
+  const takeover = taken.config.encounterConfig.options.takeover;
+  if (!takeover.begun) return;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(rules.kind).mapSquare);
+  const ticks = new Map(recording.lines.filter((line) => line.e === "tick").map((line) => [line.t, line]));
+  const meAt = (t) => toLocal(ticks.get(t)?.me?.tile);
+  const start = taken.tick;
+  const index = readZulrahFight(recording, start, rules, toLocal).index;
+  const fight = readZulrahFight(recording, Math.min(recording.lastTick, start + 20), rules, toLocal);
+  if (fight.index !== index) return; // another kill within the window
+  const last = Math.min(recording.lastTick, start + 20, (fight.dead ?? Infinity) - 1);
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const encounter = engine.encounter;
+  const kindOfShot = { [rules.spots.ranged]: "attack", [rules.spots.magic]: "attack", [rules.spots.cloud]: "venom", [rules.spots.egg]: "snakeling" };
+  const run = { acts: [], emerge: null, clouds: new Map(), hatches: new Map(), shots: new Set() };
+  const seen = new Set(engine.worldState.actors.keys());
+  for (let n = 1; start + n <= last; n++) {
+    const t = start + n;
+    const before = new Set(encounter.activeClouds.map(({ x, y }) => x + "," + y));
+    engine.advanceTick(meAt(t) ?? engine.player().position);
+    // A shot's kind is its projectiles', sent apart from its sequence.
+    const visuals = engine.getLastTickEvents().filter((each) => each.type === "inferno_visual");
+    const shot = visuals.flatMap((event) => event.projectiles ?? []).map((p) => kindOfShot[p.spotAnimId]).find(Boolean) ?? "attack";
+    for (const clip of visuals.flatMap((event) => event.animations ?? [])) {
+      if (clip.actorId !== "zulrah") continue;
+      if (clip.clipId === "shoot") run.acts.push({ t, kind: shot });
+      else if (clip.clipId === "meleeFocus" || clip.clipId === "meleeAttack") run.acts.push({ t, kind: "melee" });
+      else if (clip.clipId === "submerge") run.acts.push({ t, kind: "dive" });
+      else if (clip.clipId === "emerge" && !run.emerge) run.emerge = { t, phase: encounter.getCurrentPhase() };
+    }
+    for (const { x, y } of encounter.activeClouds) if (!before.has(x + "," + y)) run.clouds.set(x + "," + y, t);
+    for (const [id, actor] of engine.worldState.actors) {
+      if (!seen.has(id) && id.startsWith("snakeling")) run.hatches.set(actor.position.join(","), t);
+      seen.add(id);
+    }
+    if (engine.damageHistory.some((hit) => hit.tick === n && hit.source === "Zulrah")) run.shots.add(t);
+  }
+  const at = `${name} ${T}`;
+  const within = (t) => t !== undefined && t !== null && t > start && t <= last;
+  const phase = fight.phases.filter((each) => each.t <= start).at(-1);
+  const game = [...(phase?.acts ?? []).filter(({ t }) => t > start), ...(phase?.dive > start ? [{ t: phase.dive, kind: "dive" }] : [])].sort((a, b) => a.t - b.t)[0];
+  if (game && within(game.t)) {
+    const mine = run.acts[0];
+    count("act", mine?.t === game.t, `${at}: game ${game.t} ${game.kind}, run ${mine?.t} ${mine?.kind}`);
+    if (mine) count("kind", mine.kind === game.kind, `${at}: game ${game.kind}, run ${mine.kind}`);
+  }
+  // Its surfacing where its dive is what comes next, or under way (after another action the run's timing is the
+  // simulator's).
+  const next = fight.phases.find((each) => each.t > start && each.clip === "emerge");
+  if (next && within(next.t) && takeover.nextKind === "dive") {
+    count("emerge", run.emerge?.t === next.t, `${at}: game ${next.t}, run ${run.emerge?.t}`);
+    const known = takeover.candidates.length === 1 || new Set(takeover.candidates.map(({ rotation }) => rotation)).size === 1;
+    const form = { serpentine: 2042, magma: 2043, tanzanite: 2044 }[run.emerge?.phase.form];
+    if (known && run.emerge) count("place", form === next.form && run.emerge.phase.spot === next.spot, `${at}: game ${next.form} ${next.spot}, run ${form} ${run.emerge.phase.spot}`);
+  }
+  for (const { tile, landsAt } of takeover.cloudsFlying) {
+    const lands = start + landsAt;
+    if (within(lands)) count("cloud", run.clouds.get(tile.join(",")) === lands, `${at}: ${tile} game ${lands}, run ${run.clouds.get(tile.join(","))}`);
+  }
+  for (const { tile, hatchAt } of takeover.eggs) {
+    const hatch = start + hatchAt;
+    const gameHatch = [...fight.snakelings.values()].find(({ born, tile: at }) => born !== null && born >= hatch - 1 && String(at) === String(tile))?.born;
+    if (within(hatch) && gameHatch !== undefined) count("hatch", run.hatches.get(tile.join(",")) === gameHatch, `${at}: ${tile} game ${gameHatch}, run ${run.hatches.get(tile.join(","))}`);
+  }
+  for (const { landsAt } of takeover.shots) {
+    const lands = start + landsAt;
+    const hit = recording.lines.some((line) => line.e === "hit" && line.who?.k === "me" && line.t === lands);
+    if (within(lands) && hit) count("shot", run.shots.has(lands), `${at}: game ${lands}, run ${[...run.shots]}`);
   }
 }
 
