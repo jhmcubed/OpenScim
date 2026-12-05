@@ -88,7 +88,7 @@ export function readDukeFight(recording, tick, rules, toLocal) {
       kill.boss = who.i;
       kill.wakeAt = t;
       kill.joined = true;
-    } else if (line.e === "death" && isBoss(who)) {
+    } else if (line.e === "death" && (isBoss(who) || (who?.id === rules.ids.dying && who.i === kill.boss))) {
       kill.dead ??= t;
     } else if (line.e === "hit" && isBoss(who)) {
       kill.hits.push({ t, amount: line.amount ?? 0, type: line.type });

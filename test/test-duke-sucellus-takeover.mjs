@@ -131,5 +131,9 @@ const hitsFrom = (engine, source) => engine.damageHistory.filter((hit) => hit.so
 }
 
 assert.throws(() => takeOverRecording(recording, 150), (error) => error instanceof RecordingError && error.reason === "boss-dead");
+// His death written on the form he dies as.
+const diesAsDying = parseRecording(writeDukeFight({ diesAsDying: true }).text);
+assert.equal(takeOverRecording(diesAsDying, 140).config.encounterConfig.options.takeover.begun, true);
+assert.throws(() => takeOverRecording(diesAsDying, 141), (error) => error instanceof RecordingError && error.reason === "boss-dead");
 
 console.log("Duke Sucellus takeover: ok");
