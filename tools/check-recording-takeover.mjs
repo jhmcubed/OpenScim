@@ -129,6 +129,16 @@
 //            on the game's tick
 //   spit     each spit still to come on the game's tick, at the game's vent (the run's player aims it)
 //   gas      each cloud on the floor or on its way going on the game's tick
+//
+// For Vorkath, every 10th tick too (--every=N), played on for up to 20 ticks, from her rise (not past her death):
+//   turn     her next turn in the run on the game's tick
+//   kind     its kind the game's: a standard attack, the acid or the icy breath (which standard attack is the run's
+//            roll); not counted where the recording has not yet shown which special comes next and one comes
+//   rapid    the rapid fire of an acid under way shot on the game's ticks
+//   freeze   an icy breath under way freezing the player on the game's tick
+//   spawn    the spawn on its way landing on the game's tick
+//   resume   her first turn after the spawn is gone, on the game's tick
+//   landing  each attack in the air (a shot, a breath, a fireball) landing on the game's tick
 import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { installHooks } from "./determinism/node-hooks.mjs";
@@ -164,6 +174,8 @@ const { doomTakeoverRules } = await import("../client/encounters/doom-of-mokhaio
 const { readDoomRun, replayDoomTurns } = await import("../client/encounters/doom-of-mokhaiotl/takeover.js");
 const { dukeTakeoverRules } = await import("../client/encounters/duke-sucellus/encounter.js");
 const { readDukeFight, replayDukeActions } = await import("../client/encounters/duke-sucellus/takeover.js");
+const { vorkathTakeoverRules } = await import("../client/encounters/vorkath/encounter.js");
+const { readVorkathFight } = await import("../client/encounters/vorkath/takeover.js");
 
 const verbose = process.argv.includes("--verbose");
 const every = Number(process.argv.find((arg) => arg.startsWith("--every="))?.slice(8) ?? 10);
@@ -206,7 +218,8 @@ for (const file of files) {
   const hunllef = lines.some((line) => corruptedHunllefTakeoverRules.ids.boss.includes(line.who?.id));
   const doom = lines.some((line) => doomTakeoverRules.ids.forms.includes(line.who?.id));
   const duke = lines.some((line) => line.who?.id === dukeTakeoverRules.ids.boss);
-  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian || zulrah || phosani || hunllef || doom || duke ? every : 1) {
+  const vorkath = lines.some((line) => line.who?.id === vorkathTakeoverRules.ids.vorkath);
+  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian || zulrah || phosani || hunllef || doom || duke || vorkath ? every : 1) {
     let taken;
     try {
       taken = takeOverRecording(recording, T);
@@ -260,6 +273,10 @@ for (const file of files) {
     }
     if (taken.kind in dukeTakeoverRules.kinds) {
       checkDuke(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind === "vorkath") {
+      checkVorkath(recording, T, taken, name);
       continue;
     }
     const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
@@ -1069,6 +1086,83 @@ function checkDuke(recording, T, taken, name) {
   for (const cloud of takeover.clouds) {
     const t = start + cloud.endAt;
     if (within(t)) count("gas", run.gasEnds.includes(t) === gone.includes(t), `${at}: ends ${t}, game ${gone.includes(t)}, run ${run.gasEnds.includes(t)}`);
+  }
+}
+
+// Vorkath taken over at T: her turns, the acid's rapid fire, the spawn and her attacks in the air, against the game's.
+function checkVorkath(recording, T, taken, name) {
+  const rules = vorkathTakeoverRules;
+  const takeover = taken.config.encounterConfig.options.takeover;
+  if (!takeover.begun) return;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
+  const start = taken.tick;
+  const { kill, me } = readVorkathFight(recording, Math.min(recording.lastTick, start + 20), rules, toLocal);
+  const died = recording.lines.find((line) => line.e === "death" && line.who?.k === "me" && line.t > start)?.t ?? Infinity;
+  const last = Math.min(recording.lastTick, start + 20, (kill.dead ?? Infinity) - 1, died - 1);
+  const meHits = recording.lines.filter((line) => line.e === "hit" && line.who?.k === "me" && line.t > start && line.t <= last).map((line) => line.t);
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const run = { turns: [], rapid: [], freeze: null, spawn: null, spawnGone: null };
+  let frozen = takeover.frozenUntil > 0;
+  for (let n = 1; start + n <= last; n++) {
+    const t = start + n;
+    engine.advanceTick(me.get(t) ?? engine.player().position);
+    const visuals = engine.getLastTickEvents().filter((event) => event.type === "inferno_visual");
+    const projectiles = visuals.flatMap((event) => event.projectiles ?? []).map((projectile) => projectile.spotAnimId);
+    for (const clip of visuals.flatMap((event) => event.animations ?? [])) {
+      if (clip.actorId !== "vorkath") continue;
+      if (clip.clipId === "acid") run.turns.push({ t, kind: "acid" });
+      else if (clip.clipId === "breath") run.turns.push({ t, kind: projectiles.includes(rules.spots.ice) ? "ice" : "standard" });
+      else if (clip.clipId === "melee" || clip.clipId === "high") run.turns.push({ t, kind: "standard" });
+    }
+    if (projectiles.includes(rules.spots.rapid)) run.rapid.push(t);
+    const state = engine.encounter.getSnapshot().state;
+    if (!frozen && state.frozen && run.freeze === null) run.freeze = t;
+    frozen = state.frozen;
+    if (run.spawn === null && engine.worldState.actors.get("vorkath-spawn")?.alive && !takeover.spawn) run.spawn = t;
+    if (run.spawnGone === null && (run.spawn !== null || takeover.spawn) && !state.spawnAlive && state.phase !== "spawn") run.spawnGone = t;
+  }
+  const at = `${name} ${T}`;
+  const within = (t) => t !== undefined && t !== null && t > start && t <= last;
+  const kindOf = (turn) => (turn.kind === "acid" || turn.kind === "ice" ? turn.kind : "standard");
+  // Under way at the takeover, the spawn goes as the player kills it or it reaches them: the run's player does not
+  // attack, so her next turn is counted only where the spawn is gone already, or going.
+  const spawnDecided = takeover.phase !== "spawn" || takeover.spawnGoneAt !== null || takeover.spawn?.exploding;
+  const next = kill.turns.find(({ t }) => t > start);
+  if (next && within(next.t) && spawnDecided) {
+    const mine = run.turns[0];
+    count("turn", mine?.t === next.t, `${at}: game ${next.t} ${kindOf(next)}, run ${mine?.t} ${mine?.kind}`);
+    const special = kindOf(next) !== "standard" || mine?.kind !== "standard";
+    if (mine?.t === next.t && !(special && takeover.nextSpecial === null)) count("kind", mine.kind === kindOf(next), `${at}: game ${kindOf(next)}, run ${mine.kind}`);
+  }
+  if (takeover.acid) {
+    const game = kill.rapid.filter(({ t }) => t > start && t <= last).map(({ t }) => t);
+    count("rapid", String(game) === String(run.rapid), `${at}: game ${game}, run ${run.rapid}`);
+  }
+  if (takeover.freezeAt !== null) {
+    const game = kill.frozen.find((t) => t > start);
+    if (within(game)) count("freeze", run.freeze === game, `${at}: game ${game}, run ${run.freeze}`);
+  }
+  if (takeover.spawnLanding || takeover.freezeAt !== null) {
+    const game = kill.spawns.find((spawn) => spawn.at > start)?.at;
+    if (within(game)) count("spawn", run.spawn === game, `${at}: game ${game}, run ${run.spawn}`);
+  }
+  if (takeover.phase === "spawn" && spawnDecided) {
+    const game = kill.turns.find(({ t }) => t > start)?.t;
+    if (within(game)) count("resume", run.turns[0]?.t === game, `${at}: game ${game}, run ${run.turns[0]?.t}`);
+  }
+  const runHit = (t) => engine.damageHistory.some((hit) => hit.tick === t - start);
+  for (const each of [...takeover.shots, ...takeover.breaths]) {
+    const t = start + each.landsAt;
+    if (within(t)) count("landing", runHit(t) && meHits.includes(t), `${at}: ${each.kind} on ${t}, game ${meHits.includes(t)}, run ${runHit(t)}`);
+  }
+  for (const fireball of takeover.fireballs) {
+    const t = start + fireball.landsAt;
+    const near = (tile) => tile && Math.max(Math.abs(tile[0] - fireball.tile[0]), Math.abs(tile[1] - fireball.tile[1])) <= 1;
+    // The game's player on or beside its tile the tick before (encounter.js, landFireball) is hit; the run's walks there.
+    const fired = engine.damageHistory.some((hit) => hit.tick === t - start && hit.source === "Fireball");
+    const game = near(me.get(t - 1)) && meHits.includes(t);
+    if (within(t)) count("landing", fired === game, `${at}: fireball on ${t}, game ${game}, run ${fired}`);
   }
 }
 
