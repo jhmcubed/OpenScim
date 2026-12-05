@@ -644,7 +644,8 @@ function checkZulrah(recording, T, taken, name) {
     }
     for (const { x, y } of encounter.activeClouds) if (!before.has(x + "," + y)) run.clouds.set(x + "," + y, t);
     for (const [id, actor] of engine.worldState.actors) {
-      if (!seen.has(id) && id.startsWith("snakeling")) run.hatches.set(actor.position.join(","), t);
+      // the first on its tile: a later egg on the same tile is another snakeling
+      if (!seen.has(id) && id.startsWith("snakeling") && !run.hatches.has(actor.position.join(","))) run.hatches.set(actor.position.join(","), t);
       seen.add(id);
     }
     if (engine.damageHistory.some((hit) => hit.tick === n && hit.source === "Zulrah")) run.shots.add(t);
