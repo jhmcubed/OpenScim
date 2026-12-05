@@ -13,8 +13,8 @@
 //                  (spells, the cavern's shake on 159); dead on 165, gone on 170; the player back on 174 ([31, 38])
 //   phase 2        glyphs on 177, slots from 180: a ranged attack, his fire special (188: the meteor on 190 on the
 //                  player, gone 198), three magic, his shadow special (220: the stomp's bind on 225), three ranged,
-//                  "Begone" on 252; hits of 100 on 200, 205, 210, 215, 220, 225, 230, 235 (800, at his mark from 235)
-//   the Judge      again on 258, dead on 280, the player back on 289
+//                  "Begone" on 252; hits of 100 on 200, 205, 210, 215, 220, 225, 230, 240 (under 34 % from 240)
+//   the Judge      again on 258 (a fireball his 4th attack, on 271), dead on 280, the player back on 289
 //   phase 3        his first beat on 294: a burst (its fireballs from 297, 300, 303), his attacks a tick after the
 //                  beats 1 and 2, 4 to 6 (magic first), a burst on beat 3 (from 318) and on beat 7 (from 346), two
 //                  flares a tick after beat 8 (351); the recording ends on 360
@@ -39,7 +39,7 @@ export const p2Slots = [
   [220, "special", "shadow"], [228, "auto", "range"], [236, "auto", "range"], [244, "auto", "range"],
 ];
 export const beatStart = 294;
-export const bossHits = [30, 50, 70, 90, 110, 120, 121, 122, 123, 200, 205, 210, 215, 220, 225, 230, 235].map((t) => [t, 100]);
+export const bossHits = [30, 50, 70, 90, 110, 120, 121, 122, 123, 200, 205, 210, 215, 220, 225, 230, 240].map((t) => [t, 100]);
 export const flares = [{ i: 910, spawn: 63, tile: [26, 25], shadow: true }, { i: 911, spawn: 63, tile: [38, 33], shadow: false }];
 export const p3Flares = [{ i: 912, spawn: 351, tile: [23, 33] }, { i: 913, spawn: 351, tile: [35, 25] }];
 export const meteorSw = [28, 35];
@@ -127,7 +127,7 @@ export function writeYamaFight() {
     const attacks = n === 0 ? [140, 144, 148, 152, 157, 161] : [259, 263, 267, 271, 276];
     for (const t of attacks) {
       anim(t, judge, 69);
-      if (t === 152) at(t, "proj", { id: 2855, from: judge, start: world([57, 51]), target: world(meAt(t)), startCycle: t * 30, endCycle: t * 30 + 120, startHeight: 345, endHeight: 0, slope: 30, startPos: 128 });
+      if (t === 152 || t === 271) at(t, "proj", { id: 2855, from: judge, start: world([57, 51]), target: world(meAt(t)), startCycle: t * 30, endCycle: t * 30 + 120, startHeight: 345, endHeight: 0, slope: 30, startPos: 128 });
       else
         [5, 7].forEach((lane, k) => {
           const i = 1000 + t * 2 + k;
