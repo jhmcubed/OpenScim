@@ -151,6 +151,9 @@ export function takeOverRecording(recording, tick, { kind: askedKind } = {}) {
   const playerObservation = at === tick ? observation : observeRecording(recording, at);
   if (playerObservation.me.hpNow <= 0) throw new RecordingError("player-dead", { tick: at });
   const player = playerFromObservation(playerObservation, toLocal);
+  // An encounter may stand the player elsewhere (`placePlayer`: Yama's second room of a duo is the first's, the run
+  // being one player's).
+  const startPosition = encounter.placePlayer?.(player.startPosition) ?? player.startPosition;
   return {
     kind,
     tick: at,
@@ -158,9 +161,9 @@ export function takeOverRecording(recording, tick, { kind: askedKind } = {}) {
     notes: [...player.notes, ...(encounter.notes ?? [])],
     config: {
       // The player's tile goes with the encounter's state: a restart (the encounter's default start) begins there too.
-      encounterConfig: { kind, options: { takeover: { ...encounter.takeover, playerStart: player.startPosition } }, mechanics: {} },
+      encounterConfig: { kind, options: { takeover: { ...encounter.takeover, playerStart: startPosition } }, mechanics: {} },
       enableIntro: false,
-      startPosition: player.startPosition,
+      startPosition,
       stats: player.stats,
       carriedPlayer: player.carriedPlayer,
       inventory: player.inventory,
