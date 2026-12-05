@@ -257,8 +257,9 @@ export class ColosseumEncounter {
   getDefaultMechanicsConfig() {
     return buildColosseumControls().defaultMechanicsConfig;
   }
+  // A taken over run begins where the recording had the player, a restart of it too.
   getDefaultPlayerStart() {
-    return [...colosseumPlayerStart];
+    return [...(this.takeover?.playerStart ?? colosseumPlayerStart)];
   }
   getIntroConfig() {
     return null;
