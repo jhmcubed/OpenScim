@@ -495,8 +495,12 @@ class DukeSucellusEncounter {
       graphics: [],
     });
   }
-  // OBS: the gas hurts whoever stands in its 3 x 3 every tick from 2 ticks
-  // after it rises to the tick before it goes.
+  // The gas hurts whoever stands in its 3 x 3 as its cloud is drawn again,
+  // every 2 ticks from 2 ticks after it rises to the tick before it goes. OBS
+  // (Roe's osrs-boss-simulator, docs/bosses/duke.md 4.3: a recorded kill, a
+  // player in the 3 x 3 hurt on the puffs 2, 4, ... 14 ticks after it rose,
+  // and 11 hits in all); OBS 11/24: the puffs every 2 ticks. RSPSApp's every
+  // tick, kept till now, hurt twice as often as the game.
   stepClouds(context, hits, at, alive) {
     const graphics = [];
     for (const cloud of this.clouds) {
@@ -504,7 +508,7 @@ class DukeSucellusEncounter {
       if (age === 0) graphics.push({ spotAnimId: spots.gasSpawn, target: tileTarget(cloud.vent), height: 0, delayCycles: 30 * gasWarnTicks });
       else if (age > 0 && age % gasIdleEvery === 0 && context.tick < cloud.endTick) graphics.push({ spotAnimId: spots.gasIdle, target: tileTarget(cloud.vent), height: 0, delayCycles: 0 });
       if (context.tick === cloud.endTick) graphics.push({ spotAnimId: spots.gasEnd, target: tileTarget(cloud.vent), height: 0, delayCycles: 0 });
-      if (alive && context.tick >= cloud.hurtFrom && context.tick < cloud.endTick && inGas(at, cloud.vent))
+      if (alive && context.tick >= cloud.hurtFrom && context.tick < cloud.endTick && age % gasIdleEvery === 0 && inGas(at, cloud.vent))
         hits.push({ source: "Duke Sucellus' gas", attackType: "typeless", baseDamage: this.version.gasHit, playerPosition: at });
     }
     if (graphics.length) emitInfernoVisual(context.tickEvents, { animations: [], projectiles: [], graphics });
