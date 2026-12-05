@@ -22,9 +22,9 @@
 //
 // Nothing under way is lost: a shot in the air lands on its tick (its hit rolled by the run as the shot is carried,
 // the prayer against it the player's then), clouds and eggs in the air land where and when they were going to, and a
-// slam winding up comes down on the tile it was aimed at. The rest is carried as it is: the phase, the actions of it
-// done (the simulator's list of the phase plays on without them, in its own order), its next action, its hitpoints,
-// the clouds on the ground and the snakelings out.
+// slam winding up comes down on the tile it was aimed at, its next action after it on the game's tick (below). The
+// rest is carried as it is: the phase, the actions of it done (the simulator's list of the phase plays on without
+// them, in its own order), its next action, its hitpoints, the clouds on the ground and the snakelings out.
 //
 // The game's timing where the simulator's differs (OBS 13 kills in 10 public recordings, outside.wiki, 12/05/2026),
 // for what the recording has under way; from its next phase on the run is the simulator's:
@@ -274,7 +274,9 @@ export function readZulrahTakeover(observation, { toLocal, recording }, rules) {
     phaseState = current.clip && T < current.t + rules.clipTicks[current.clip] ? "emerging" : "recovering";
   } else if (last.kind === "melee" && T < last.t + rules.meleeWindupTicks) {
     phaseState = "attacking";
-    slam = { target: last.target ?? fight.me.get(T) ?? null, landsAt: rel(last.t + rules.meleeWindupTicks) };
+    // and its next action after it on the game's tick, as a slam already down has it (below)
+    const after = last.t + rules.slamTicks[last.seq] + (nextKind === "melee" ? 0 : rules.slamToOtherTicks);
+    slam = { target: last.target ?? fight.me.get(T) ?? null, landsAt: rel(last.t + rules.meleeWindupTicks), nextAt: rel(after) };
     nextAt = last.t + rules.meleeWindupTicks;
     clip = { id: rules.slamClips[last.seq], startedAt: rel(last.t) };
   } else {

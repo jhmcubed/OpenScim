@@ -334,6 +334,7 @@ class ZulrahEncounter {
     this.phaseAttackCount = takeover.attacksDone;
     this.pendingMeleeTarget = takeover.slam ? [...takeover.slam.target] : null;
     this.meleeWindupEndTick = takeover.slam ? takeover.slam.landsAt : null;
+    this.carriedSlamNextAt = takeover.slam?.nextAt ?? null; // the game's next action after the slam under way
     this.pendingClouds = takeover.cloudsFlying.map(({ tile: [x, y], landsAt }) => ({ x, y, landTick: landsAt }));
     this.activeClouds = takeover.clouds.map(({ tile: [x, y], expiresAt }) => ({ x, y, expiresTick: expiresAt }));
     // An egg in the air hatches the snakeling of the phase's list it was (its kind, where the list names one).
@@ -750,8 +751,12 @@ class ZulrahEncounter {
           graphics: [{ spotAnimId: zulrahSpotIds.stunned, target: buildActorVisualTarget(player), height: 100, delayCycles: 0 }],
         });
       }
-      // Allow 2 ticks for the slam recovery before diving or winding up the next slam.
-      scheduleNextActionTick(actor.combat, context.tick, this.phaseActions.length ? 3 : 2);
+      // Allow 2 ticks for the slam recovery before diving or winding up the next slam; after a slam a run took over
+      // under way, the game's tick (takeover.js: its slam's nextAt; set by restore alone, so that a run not taken over
+      // keeps the state it had).
+      if (this.carriedSlamNextAt > context.tick) actor.combat.nextActionTick = this.carriedSlamNextAt;
+      else scheduleNextActionTick(actor.combat, context.tick, this.phaseActions.length ? 3 : 2);
+      if (this.carriedSlamNextAt != null) this.carriedSlamNextAt = null;
       this.stateUntilTick = actor.combat.nextActionTick;
       return { environmentalDamages };
     }
