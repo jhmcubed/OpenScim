@@ -869,6 +869,8 @@ export const doomTakeoverRules = {
   // OBS: the hitsplats on him: 6 his heal (a larva reaching him), 17 not the player's (a larva bursting on his shield).
   healHitsplat: 6,
   othersHitsplat: 17,
+  // OBS: his health bar, 120 wide (the shield's 100).
+  barWidth: 120,
   // OBS: a plain larva's overhead, sprite 440's 0, 1 and 2 (inferred: the protection prayers' icons, in that order).
   headIconSprite: 440,
   headIcons: { 0: "melee", 1: "range", 2: "magic" },

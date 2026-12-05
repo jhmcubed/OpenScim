@@ -29,6 +29,15 @@ function lateEye(text) {
   return lines.map((line) => JSON.stringify(line)).join("\n") + "\n";
 }
 const late = parseRecording(lateEye(writeDoomRun().text));
+// The run with his health bar on tick T's line.
+function withBar(text, T, now) {
+  return text.trim().split("\n").map((line) => {
+    const parsed = JSON.parse(line);
+    if (parsed.e !== "tick" || parsed.t !== T) return line;
+    for (const npc of parsed.npcs ?? []) if (npc.who?.i === 500) npc.hp = [now, 120];
+    return JSON.stringify(parsed);
+  }).join("\n") + "\n";
+}
 const BOSS = "doom";
 function playOn(T, count = 0, recording = run) {
   const taken = takeOverRecording(recording, T);
@@ -158,6 +167,13 @@ assert.equal(delveOfMessage("Delve level: 4 duration: @mes_hl_red@1:49. Personal
 }
 
 // Dead (176): nothing to take over until the next delve.
+{
+  // 20 (540 by the hitsplats) with his bar: one that agrees (108) changes nothing; one short of the hitsplats (105:
+  // 525 to 529) wins, as where a larva's burst broke his shield with more than it had left; one of 0 never does.
+  const hpWith = (now) => takeOverRecording(parseRecording(withBar(writeDoomRun().text, 20, now)), 20).config.encounterConfig.options.takeover.hp;
+  assert.deepEqual([hpWith(108), hpWith(105), hpWith(0)], [540, 529, 540]);
+}
+
 assert.throws(() => takeOverRecording(run, 180), (error) => error instanceof RecordingError && error.reason === "boss-dead");
 
 {
