@@ -65,7 +65,10 @@ class FightCavesJadEncounter {
         spawnHealers: (jad, context) => this.spawnHealers(jad, context),
         healersEnabled: () => this.healersEnabled,
       }),
-      healerDefinition.register({ jadOf: (_healer, world) => world.getNpc(jadActorId) ?? null }),
+      healerDefinition.register({
+        jadOf: (_healer, world) => world.getNpc(jadActorId) ?? null,
+        onHeal: (amount) => { this.jadHealed += amount; },
+      }),
     ]);
     this.reset();
   }
@@ -76,6 +79,7 @@ class FightCavesJadEncounter {
   startRun() {
     this.outcome = { phase: "active" };
     this.healerWaves = 0;
+    this.jadHealed = 0; // Keep the run total after a healer despawns.
     this.healersGoneAt = null;
   }
 
@@ -157,7 +161,7 @@ class FightCavesJadEncounter {
             },
           },
           // OBS (Roe, data.ts): its first heal is due the tick after it appears.
-          { area, nextHealTick: context.tick + 1, reachedTarget: false, outOfReachTicks: 0, healedJad: 0 },
+          { area, nextHealTick: context.tick + 1, reachedTarget: false, outOfReachTicks: 0 },
         ),
       );
     }
@@ -214,7 +218,7 @@ class FightCavesJadEncounter {
         healersSpawned: state?.healersSpawned ?? false,
         healerWaves: this.healerWaves,
         pendingAttack: state?.pendingAttack ? { style: state.pendingAttack.style, releaseTick: state.pendingAttack.releaseTick } : null,
-        jadHealed: world ? this.healers(world).reduce((sum, npc) => sum + healerDefinition.getState(npc).healedJad, 0) : 0,
+        jadHealed: this.jadHealed,
       },
       visuals: {},
     };

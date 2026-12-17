@@ -274,7 +274,7 @@ export const healerDefinition = defineNpc({
         actor.state.nextHealTick = context.tick + healEvery;
         const healed = Math.min(healAmount, jad.vitals.maxHp - jad.vitals.hp);
         if (healed > 0) jad.vitals = { ...jad.vitals, hp: jad.vitals.hp + healed };
-        actor.state.healedJad += healed;
+        config.onHeal(healed);
         animate(context, actor.id, "heal", [onActor(spotAnims.heal, jad, healSpotHeight)]);
       }
       return idle;
