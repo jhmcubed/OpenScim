@@ -53,7 +53,9 @@ export function takeOverRecordingText(text, tick, { kind, enterEncounter }) {
     );
     return { ok: true, kind: taken.kind, notes: taken.notes };
   } catch (error) {
-    return { ok: false, reason: error instanceof RecordingError ? error.reason : "error", message: error.message };
+    if (error instanceof RecordingError && error.reason === "invalid-line")
+      return { ok: false, reason: error.reason, message: "Invalid recording line " + error.details.line };
+    return { ok: false, reason: error instanceof RecordingError ? error.reason : "error", message: "Invalid recording" };
   }
 }
 
@@ -68,7 +70,14 @@ export function listenForRecordingTakeover({ enterEncounter, notify }) {
   if (!page) return () => {};
   const onMessage = (event) => {
     if (event.source !== page || event.data?.type !== "openscim:takeover") return;
+    // Only the simulator and the Outside viewer can drive a run. Recheck after navigation.
+    if (event.origin === "null" || (event.origin !== window.location.origin && event.origin !== "https://outside.wiki")) return;
     const { recording, tick, kind } = event.data;
+    if (event.data.version !== version || typeof recording !== "string" || recording.length > maxRecordingLength ||
+        !Number.isSafeInteger(tick) || tick < 0 || (kind !== undefined && (typeof kind !== "string" || !kind.trim()))) {
+      page.postMessage({ type: "openscim:takeover-result", version, ok: false, reason: "invalid-message" }, event.origin);
+      return;
+    }
     const result = takeOverRecordingText(recording, tick, { kind, enterEncounter });
     const shown = result.ok
       ? { tone: "success", message: "Taken over at tick " + tick + (result.notes.length ? ": " + result.notes.map((note) => notes[note] ?? note).join("; ") : "") + "." }

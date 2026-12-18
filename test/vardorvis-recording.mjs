@@ -70,4 +70,3 @@ export function writeVardorvisFight({ maxHp = 1400 } = {}) {
   }
   return { text: lines.map((l) => JSON.stringify(l)).join("\n"), meAt, npcs };
 }
-

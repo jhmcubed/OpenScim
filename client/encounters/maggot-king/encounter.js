@@ -8,10 +8,11 @@
 //   protection prayer, and splashes bile on the player's tile and two beside
 //   it: poisonous from a ranged one, sticky from a magic one (floor.js);
 // - near, on the bones (y 37), once below two thirds of his hitpoints: head
-//   slams every 4 ticks on a 3 x 4 in front of him, up to 55 (35 through
+//   slams every 4 ticks (a tick later for each step he takes to the player's
+//   column first) on a 3 x 4 in front of him, up to 55 (35 through
 //   Protect from Melee), each with three biles. Far and near take turns from
 //   then on; below a fifth he stays near for good.
-// A rotation is 4 to 7 attacks. A screech: a protection prayer up on its
+// A rotation is 4 to 8 attacks, 5 the likeliest. A screech: a protection prayer up on its
 // fourth and fifth ticks is hurt, his Defence is halved meanwhile, and ten
 // piles of carrion are thrown onto the floor, each breaking into fragments,
 // which stay as carrion; from 85% of his hitpoints, larvae too (larvae.js).
@@ -59,8 +60,15 @@ const firstAttackTick = 4; // OBS: his first spit 3 to 5 ticks into the first fo
 const firstSpeed = 6; // OBS 15 kills: before the first screech (67 gaps of 67)
 const distantSpeed = 5; // OBS 15 kills, WIKI: a tick faster after it (198 of 198)
 const slamSpeed = 4; // OBS 15 kills (117 of 117)
-// OBS 15 kills: 4 to 7 attacks to a rotation, all 80 complete ones, no 8 (WIKI, tsps: 4 to 8).
-const rotation = [4, 7];
+// A rotation is 4 to 8 attacks (WIKI, tsps), and not each as often. OBS (44
+// kills of December 2026, Encounter Recorder recordings of ja's, phas3r_im's
+// and uim_evelyn's): the 169 complete far rotations were of 4 (34), 5 (68), 6
+// (44), 7 (21) and 8 attacks (2), much the same for each of the three players;
+// the chances are those shares. (The 15 kills before had none of 8 in 80.) A
+// near rotation is drawn the same: inferred, since a slam he has no one to
+// land on is not seen (97 near rotations: 3 to 7 slams, in 16 to 38 ticks).
+const rotationShares = [[4, 34], [5, 68], [6, 44], [7, 21], [8, 2]];
+const rotationTotal = rotationShares.reduce((sum, [, share]) => sum + share, 0);
 // OBS 15 kills: from a screech to the next rotation's first attack, 13 ticks
 // while his hitpoints are high, 11 below: 13 after every screech at 1053 and
 // up (29 of 29, all far), 11 after those at 1042 and below (2 far, 47 near or
@@ -193,7 +201,7 @@ class MaggotKingEncounter {
     this.phase = "distant"; // "distant" | "melee" | "dead"
     this.style = "range"; // of the distant rotations: ranged first (WIKI, OBS)
     this.speed = firstSpeed;
-    this.attacksLeft = this.randomInt(...rotation);
+    this.attacksLeft = this.rotationLength();
     this.nextAt = firstAttackTick;
     this.final = false;
     this.filled = false;
@@ -203,7 +211,8 @@ class MaggotKingEncounter {
     this.incoming = []; // what will land where: { kind: "bile" | "slam" | "pile" | "fragment", tiles, landsAt }
     this.punish = null;
     this.lastTargetId = null;
-    this.lastHitAt = null; // the tick of the player's last attack on him
+    this.playerWas = null; // the player's tile as the tick began
+    this.stepChecked = null; // { tick, step, wanted }: slamStep's answer for a tick
     this.begun = false; // he has had his first turn (an attack or a screech)
     this.wentFar = true; // a far rotation has been fought: the next far one takes the other style
     this.floor.reset();
@@ -221,6 +230,12 @@ class MaggotKingEncounter {
     this.movement = near ? "near" : "far";
     this.final = hp <= finalHp;
     this.wentFar = !near;
+  }
+  // How many attacks the next rotation has (rotationShares).
+  rotationLength() {
+    let roll = this.random() * rotationTotal;
+    for (const [attacks, share] of rotationShares) if ((roll -= share) < 0) return attacks;
+    return rotationShares.at(-1)[0];
   }
   randomInt(low, high) {
     return low + Math.floor(this.random() * (high - low + 1));
@@ -308,6 +323,7 @@ class MaggotKingEncounter {
   processPostTick(context) {
     if (this.outcome.phase === "resolving" && context.tick >= this.outcome.completionTick) this.outcome = { ...this.outcome, phase: "victory" };
     const player = context.world.getPlayer();
+    this.playerWas = [...player.position];
     const damages = player.alive && this.phase !== "dead" ? this.floor.step(player, context) : [];
     this.larvae.watch(context);
     return damages;
@@ -340,26 +356,22 @@ class MaggotKingEncounter {
 
   // --- his movement --------------------------------------------------------
   // Far, he keeps the player within 4 columns of his middle (OBS); near, he
-  // walks his middle over the player's column, until his next slam; after
+  // walks his middle over the player's column, until his first slam; after
   // a near rotation's screech he keeps to the player's column 2 ticks more,
   // then goes back up (OBS). A tile a tick, diagonally where he can.
   moveBoss(boss, context) {
     if (!boss.alive) return [];
     const player = context.world.getPlayer();
-    // Once a slam has landed he walks his middle back over the player's column
-    // for the next one (WIKI, Strategies: he aligns "its centre tile with your
-    // current tile, then slam[s]"; players step away a tile or two each slam),
-    // unless the player stands under his body and has hit him since that slam
-    // began (OBS 15 kills: 85 slams after a slam, the player 1 or 2 columns off
-    // his middle and attacking in each, and he never moved between them; WIKI:
-    // the punish's timing "drags the boss"). Inferred:
-    // any hit counts, and he does not move while a slam is coming down.
-    if (this.movement === "hold" && this.phase === "melee" && this.slam && !this.slamComing()) {
-      const under = Math.abs(player.position[0] - centreX(boss)) <= bossSize >> 1;
-      const hit = this.lastHitAt !== null && this.lastHitAt >= this.slam.landsAt - slamTicks;
-      if (!under || !hit) this.movement = "near";
+    // Between slams he stands. On the tick a slam is due he slams if the player
+    // is within a column of his middle, and otherwise steps a tile toward the
+    // player's column and tries again the tick after (slamStep).
+    // Check the first due slam before the approach step changes the distance.
+    if (this.movement === "near" && boss.position[1] === nearY && context.tick >= this.nextAt) this.slamStep(boss, context);
+    if (this.movement === "hold") {
+      if (!this.slamStep(boss, context)) return [];
+      const [x, y] = boss.position;
+      return [{ npcId: boss.id, path: [[x + Math.sign(this.stepChecked.wanted - x), y]] }];
     }
-    if (this.movement === "hold") return [];
     const [x, y] = boss.position;
     let target;
     if (this.movement === "near") target = [clamp(player.position[0] - (bossSize >> 1), nearX), nearY];
@@ -377,6 +389,25 @@ class MaggotKingEncounter {
     return [{ npcId: boss.id, path: [step] }];
   }
 
+  // Whether, on this tick, he steps toward the player's column in place of the
+  // slam that is due. OBS 68 kills (2026-12-10): he never moved in the 3 ticks
+  // after a slam; the next came 4 ticks on with the player within a column of
+  // his middle the tick before (300 of 300), and with the player 2 columns
+  // off he stepped a tile on that tick and slammed the tick after (222 of
+  // 237; the rest stepped again). The player's tile is the one he stood on as
+  // the tick began. Inferred: the same before a rotation's first slam, and at
+  // the end of his reach he slams where he is.
+  slamStep(boss, context) {
+    if (this.stepChecked?.tick === context.tick) return this.stepChecked.step;
+    const [x, y] = boss.position;
+    const seen = this.playerWas ?? context.world.getPlayer().position;
+    const wanted = clamp(seen[0] - (bossSize >> 1), nearX);
+    const due = this.phase === "melee" && this.attacksLeft > 0 && y === nearY && context.tick >= this.nextAt;
+    const step = due && wanted !== x && Math.abs(seen[0] - centreX(boss)) > 1;
+    this.stepChecked = { tick: context.tick, step, wanted };
+    return step;
+  }
+
   // --- his turn ------------------------------------------------------------
   bossTurn(boss, context) {
     this.now = context.tick;
@@ -388,6 +419,7 @@ class MaggotKingEncounter {
       this.screech(boss, context);
       return result;
     }
+    if (this.slamStep(boss, context)) return result;
     this.attacksLeft--;
     if (this.phase === "melee") {
       this.headSlam(boss, context);
@@ -493,7 +525,7 @@ class MaggotKingEncounter {
     this.screechAt = tick;
     this.phase = next;
     this.speed = next === "melee" ? slamSpeed : distantSpeed;
-    this.attacksLeft = this.randomInt(...rotation);
+    this.attacksLeft = this.rotationLength();
     this.nextAt = tick + (hp >= slowScreechHp ? afterScreech.high : afterScreech.low);
     this.slam = null;
     // Near, he goes on following the player's column until he moves off.
@@ -622,7 +654,6 @@ class MaggotKingEncounter {
   }
   onPlayerAttackStarted(attack) {
     this.lastTargetId = attack.targetId;
-    if (attack.targetId === bossActorId) this.lastHitAt = attack.tick;
     if (attack.targetId === bossActorId && this.isSlamTick(attack.tick) && attack.attackKind?.startsWith("melee")) this.punish = { tick: attack.tick };
   }
   playerDamage(damage, target, attack) {
