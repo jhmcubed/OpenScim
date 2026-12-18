@@ -358,7 +358,7 @@ class DukeSucellusEncounter {
     if (this.version.bile) {
       this.bile = null; // { tick, landed }: the tick he spits it, and once he has, the pools' start
       this.pools = new Map(); // tile key -> [x, y]
-      this.trail = []; // the player's tiles at the end of the last two ticks
+      this.trail = []; // tiles crossed last tick, including the destination
     }
     if (this.version.orb) this.orb = null; // { warnTick, fromX, pass: { start, fromX, hit } | null }
   }
@@ -433,7 +433,13 @@ class DukeSucellusEncounter {
     for (const { endTick } of this.spits.filter(({ tick }) => tick === context.tick)) if (boss?.alive && player?.alive) this.spit(boss, player, context, endTick);
     this.spits = this.spits.filter(({ tick }) => tick > context.tick);
     if (this.bile?.tick === context.tick && boss?.alive && player?.alive) this.spitBile(boss, player, context);
-    if (this.version.bile) this.trail = [this.trail[1] ?? [...context.playerPos], [...context.playerPos]];
+    if (this.version.bile) {
+      // The endpoints alone cannot tell which step was diagonal. Keep the actual
+      // path for the next tick, copying it before the engine clears movement.
+      this.trail = player?.movementPath?.length
+        ? player.movementPath.map((tile) => [...tile])
+        : [[...context.playerPos]];
+    }
     if (this.outcome.phase === "resolving" && context.tick >= this.outcome.completionTick) this.outcome = { ...this.outcome, phase: "victory" };
     return [];
   }
@@ -611,10 +617,7 @@ class DukeSucellusEncounter {
       return;
     }
     if (!alive || age < bilePoolsFrom || age > bilePoolsUntil) return;
-    const [before, last] = this.trail;
-    const tiles = [last ?? at];
-    if (before && last && Math.max(Math.abs(last[0] - before[0]), Math.abs(last[1] - before[1])) === 2)
-      tiles.push([before[0] + Math.sign(last[0] - before[0]), before[1] + Math.sign(last[1] - before[1])]);
+    const tiles = this.trail.length ? this.trail : [at];
     for (const tile of tiles) if (!this.pools.has(key(tile))) this.pools.set(key(tile), [...tile]);
   }
   stepOrb(boss, context, hits, at, alive) {

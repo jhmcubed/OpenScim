@@ -145,3 +145,26 @@ test("awakened: the Orb of Darkness from 32%, along the row and back, and what i
     assert.ok([...none.at.values()].every(({ orb }) => orb === null), `${kind} at ${hp}`);
   }
 });
+
+test("awakened bile follows both possible runs to the same endpoint", { skip }, async () => {
+  await runScenario({ name: "duke-bile-path", kind: AWAKENED, seed: 1, ticks: 1, ...meleeGear }, {
+    onTick(tick, engine) {
+      const fight = engine.encounter;
+      const player = engine.player();
+      const start = [30, 30], end = [32, 31];
+      for (const middle of [[31, 30], [31, 31]]) {
+        fight.pools.clear();
+        fight.trail = [];
+        fight.bile = { landed: tick };
+        const context = { tick, world: engine.worldState, playerPos: start };
+        player.movementPath = [];
+        fight.processPostTick(context);
+        player.movementPath = [middle, end];
+        fight.processPostTick({ ...context, playerPos: end });
+        player.movementPath.length = 0;
+        fight.stepPools({ tick: tick + 1 }, [], end, true);
+        assert.deepEqual([...fight.pools.values()].sort(), [middle, end].sort());
+      }
+    },
+  });
+});
