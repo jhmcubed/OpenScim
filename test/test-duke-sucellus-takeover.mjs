@@ -90,11 +90,11 @@ const hitsFrom = (engine, source) => engine.damageHistory.filter((hit) => hit.so
 
 {
   // 67: his gas of 66 on its way to the vent at 28,50 (up on 68, hurting from 70, gone on 84); the player standing in
-  // it is hurt from 70.
+  // it is hurt on the puffs at 70 and 72 (OBS, encounter.js).
   const { takeover, engine, state } = playOn(67, 5);
   assert.deepEqual(takeover.clouds, [{ vent: [28, 50], riseAt: 1, hurtFrom: 3, endAt: 17 }]);
   assert.deepEqual([takeover.gasAutos, takeover.gasEvery, takeover.nextAt], [0, 4, 4]);
-  assert.deepEqual(hitsFrom(engine, "Duke Sucellus' gas"), [3, 4, 5]);
+  assert.deepEqual(hitsFrom(engine, "Duke Sucellus' gas"), [3, 5]);
   assert.deepEqual(state().gas.map(({ endTick }) => endTick), [17]);
 }
 

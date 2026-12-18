@@ -33,19 +33,27 @@ export class RecordingError extends Error {
 export function parseRecording(text) {
   if (typeof text !== "string") throw new RecordingError("not-text");
   const lines = [];
-  for (const raw of text.split("\n")) {
+  // Readers walk the timeline between events. Bound gaps by the size of the
+  // input so a sparse timestamp cannot turn a small file into a long simulation.
+  const rows = text.split("\n");
+  for (const [index, raw] of rows.entries()) {
     const trimmed = raw.trim();
     if (!trimmed) continue;
     let line;
     try {
       line = JSON.parse(trimmed);
     } catch {
-      continue; // a line cut short: a file the client closed mid-write ends so
+      // Only a final object without a newline can be a write interrupted by shutdown.
+      if (index === rows.length - 1 && trimmed.startsWith("{") && !trimmed.endsWith("}")) break;
+      throw new RecordingError("invalid-line", { line: index + 1 });
     }
-    if (line && typeof line === "object" && Number.isInteger(line.t) && typeof line.e === "string") lines.push(line);
+    if (!Number.isSafeInteger(line?.t) || line.t < 0 || line.t > rows.length || typeof line.e !== "string" || !line.e)
+      throw new RecordingError("invalid-line", { line: index + 1 });
+    lines.push(line);
   }
   const header = lines[0]?.e === "header" ? lines[0] : null;
   if (!header) throw new RecordingError("not-a-recording");
+  if (header.format !== 6) throw new RecordingError("unsupported-format");
   const ticks = [];
   for (const line of lines) if (line.e === "tick") ticks.push(line.t);
   if (ticks.length === 0) throw new RecordingError("no-ticks");
@@ -75,7 +83,7 @@ export function observeRecording(recording, tick, { historyTicks = 120 } = {}) {
   }
   const from = tick - historyTicks;
   let state = null;
-  const stats = {}, containers = {}, varps = {}, npcHistory = {}, meHits = [], trail = [], events = [];
+  const stats = Object.create(null), containers = Object.create(null), varps = {}, npcHistory = Object.create(null), meHits = [], trail = [], events = [];
   const npcOf = (who) => (npcHistory[refKey(who)] ??= { id: who.id, spawnTick: null, spawnTile: null, goneTick: null, hits: [], anims: [] });
   for (const line of recording.lines) {
     if (line.t > tick) break;

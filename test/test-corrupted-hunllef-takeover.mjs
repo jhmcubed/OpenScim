@@ -56,6 +56,17 @@ const tornadoes = (engine) => [...engine.worldState.actors.keys()].filter((id) =
 }
 
 {
+  // Adjacent before the attack, further away after moving. The shot has already landed on 21.
+  const close = parseRecording(writeHunllefFight().text);
+  const before = close.lines.find((line) => line.e === "tick" && line.t === 19);
+  const tile = before.npcs[0].tile;
+  before.me.tile = { ...tile, x: tile.x - 1 };
+  const at = (t) => takeOverRecording(close, t).config.encounterConfig.options.takeover;
+  assert.equal(at(20).shots[0].landsAt, 1);
+  assert.deepEqual(at(21).shots, []);
+}
+
+{
   // 21: his ranged of 20 in the air (it hits on 22); two of his four ranged done, his next on 25.
   const { takeover, engine, boss } = playOn(21, 1);
   assert.deepEqual(takeover.shots, [{ style: "range", disable: false, landsAt: 1 }]);

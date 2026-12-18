@@ -1058,7 +1058,7 @@ function checkDuke(recording, T, taken, name) {
   // A spit that starts his gas is an action; the further ones of it (the run's, or those to come at the takeover) are
   // not.
   const further = (t) => takeover.spits.some((spit) => start + spit.at === t)
-    || run.actions.some((action) => action.kind === "gas" && t > action.t && (t - action.t) % rules.spitTicks === 0 && t - action.t < 4 * rules.spitTicks);
+    || run.actions.some((action) => action.kind === "gas" && t > action.t && rules.spitOffsets.includes(t - action.t));
   for (const t of run.spits) if (!further(t)) run.actions.push({ t, kind: "gas" });
   run.actions.sort((a, b) => a.t - b.t);
   const at = `${name} ${T}`;

@@ -22,15 +22,6 @@
 // come when they were coming, the tornadoes out go on, and the floor's pattern warns and burns as the game's did.
 // From then on his choices are the simulator's: his next tornado, his next floor pattern and its timing.
 //
-// The game's timing where the simulator's differs (OBS, the one public fight, 12/2026), for what is under way:
-//   - his first attack 5 ticks after the player comes into the room, his first floor pattern 9 after;
-//   - his switch of style 2 ticks after his fourth attack (16 of 16; the simulator: 1);
-//   - his tornadoes come 3 ticks after his summoning (5 of 5; the simulator: 2) and go 21 ticks after (5 of 5; 20);
-//   - the floor: each pattern warns while the tiles of the next burn, back to back, warning 7 ticks (the first 8),
-//     then 5, then 3 by his hitpoints' third, and burning 14, then 10, then 6, each ending on the first tick its
-//     length for his hitpoints then has run (26 patterns; the simulator: a pattern every 30 ticks, warning 5, 4 or 3
-//     and burning 6);
-//   - his tornadoes 60, 55, 50 and 70 ticks apart (the simulator: 56 at the least).
 import { RecordingError } from "../../engine/gameRecording.js";
 
 const isOf = (who, ids) => who?.k === "npc" && ids.includes(who.id);
@@ -48,6 +39,7 @@ export function readHunllefFight(recording, tick, rules, toLocal) {
   const local = (point) => toLocal({ x: point.x, y: point.y });
   const inRoom = ([x, y]) => x >= room.minX && x <= room.maxX && y >= room.minY && y <= room.maxY;
   const fight = {
+    distances: new Map(),
     start: null, // the player's first tick in the room
     index: null,
     form: null,
@@ -80,6 +72,10 @@ export function readHunllefFight(recording, tick, rules, toLocal) {
         } else if (isOf(npc.who, [ids.tornado]) && fight.tornadoes.has(npc.who.i)) {
           fight.tornadoes.get(npc.who.i).tile = local({ x: npc.x, y: npc.y });
         }
+      }
+      if (me && fight.tile) {
+        const gap = (x, i) => Math.max(0, fight.tile[i] - x, x - fight.tile[i] - 2 * rules.half);
+        fight.distances.set(t, Math.max(...me.map(gap)));
       }
       if (fight.start === null && me && inRoom(me) && fight.index !== null) fight.start = t;
       continue;
@@ -176,10 +172,15 @@ export function readHunllefTakeover(observation, { toLocal, recording }, rules) 
   const magicDisableUsed = attackStyle === "magic" && since.some(({ kind }) => kind === "disable");
   const last = attacks.at(-1) ?? null;
   const nextAttackAt = last ? rel(last.t + rules.attackInterval) : Math.max(1, rel(fight.start + rules.firstAttack));
-  // His shots in the air: they land 2 ticks after they leave him.
+  // NPC attacks precede player movement. Use the preceding tick's distance, falling back
+  // to the launch tick or (inferred) the usual two-tick flight if both snapshots are missing.
+  const delay = (t) => {
+    const distance = fight.distances.get(t - 1) ?? fight.distances.get(t);
+    return distance === undefined ? 2 : rules.hitDelay(distance);
+  };
   const shots = attacks
-    .filter(({ t, kind }) => kind !== "tornado" && t + rules.hitDelay > T)
-    .map(({ t, kind }) => ({ style: (kind ?? attackStyle) === "range" ? "range" : "magic", disable: kind === "disable", landsAt: rel(t + rules.hitDelay) }));
+    .filter(({ t, kind }) => kind !== "tornado" && t + delay(t) > T)
+    .map(({ t, kind }) => ({ style: (kind ?? attackStyle) === "range" ? "range" : "magic", disable: kind === "disable", landsAt: rel(t + delay(t)) }));
   if (shots.some(({ disable }) => disable)) notes.push("disable-in-air");
 
   // His tornadoes: those out, and those summoned and still to come.
@@ -189,8 +190,10 @@ export function readHunllefTakeover(observation, { toLocal, recording }, rules) 
   const summons = attacks.filter(({ kind }) => kind === "tornado");
   const lastSummon = summons.at(-1) ?? null;
   const summonAt = lastSummon && lastSummon.t + rules.tornadoSpawnAfter > T ? rel(lastSummon.t + rules.tornadoSpawnAfter) : null;
-  // The simulator's own rule for his next: its interval after his last, or after the fight's start as its run's.
-  const nextTornadoAt = lastSummon ? rel(lastSummon.t + rules.tornadoInterval) : rel(fight.start + rules.firstTornado);
+  // Resume the attack counter from the last summon, including attacks made since.
+  const lastSummonIndex = lastSummon ? attacks.lastIndexOf(lastSummon) : -1;
+  const growlAt = countedAttacks === rules.attacksPerStyle - 1 && last && last.t + rules.growlLead > T
+    ? rel(last.t + rules.growlLead) : null;
 
   // The floor: the tiles warning or burning, and when each turns (the game's lengths for his hitpoints now).
   const phase = phaseOf(hp);
@@ -216,7 +219,7 @@ export function readHunllefTakeover(observation, { toLocal, recording }, rules) 
   }
   // OBS: back to back, the next pattern warning as the last stops burning; before the first, 9 ticks into the fight.
   const nextPatternAt = clearAt ?? (damageAt !== null ? damageAt + rules.floorDamage[phase] : Math.max(1, rel(fight.start + rules.firstPattern)));
-  const lastPattern = fight.patterns.length ? { patternId: "recorded", phase, startTick: rel(fight.patterns.filter(({ state }) => state === "warning").at(-1)?.t ?? fight.patterns.at(-1).t) } : null;
+  const lastPattern = fight.patterns.length ? { patternId: "recorded", phase, damageAt: damageAt ?? (clearAt - rules.floorDamage[phase]), startTick: rel(fight.patterns.filter(({ state }) => state === "warning").at(-1)?.t ?? fight.patterns.at(-1).t) } : null;
 
   const takeover = {
     begun: true,
@@ -233,7 +236,7 @@ export function readHunllefTakeover(observation, { toLocal, recording }, rules) 
     shots,
     tornadoes,
     summonAt,
-    nextTornadoAt,
+    attacksMade: attacks.length, lastSummonIndex, growlAt,
     floor,
     nextPatternAt,
     lastPattern,

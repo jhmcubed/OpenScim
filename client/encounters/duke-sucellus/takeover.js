@@ -142,7 +142,7 @@ export function replayDukeActions(kill, T, rules, version) {
       s.gasAutos = 0;
       s.gasEvery = rules.gasInterval(hp, version);
       s.nextAt = t + speed + (count - 1) * rules.furtherSpitTicks;
-      spitsDue = Array.from({ length: count - 1 }, (_, n) => t + (n + 1) * rules.spitTicks);
+      spitsDue = Array.from({ length: count - 1 }, (_, n) => t + rules.spitOffsets[n + 1]);
       s.actions.push({ t, kind: "gas", count, life: hp <= version.enrageHp ? rules.enragedGasLifeTicks : rules.gasLifeTicks });
     } else if (a === rules.seqs.melee || a === rules.seqs.magic) {
       s.justGazed = false;
@@ -199,7 +199,7 @@ export function readDukeTakeover(observation, { kind, toLocal, recording }, rule
   for (const { t, kind: what, count, life } of s.actions) {
     if (what !== "gas") continue;
     for (let n = 0; n < count; n++) {
-      const at = t + n * rules.spitTicks;
+      const at = t + rules.spitOffsets[n];
       const endAt = t + rules.gasHolderTicks + life + n;
       if (endAt <= T) continue;
       if (at > T) {
