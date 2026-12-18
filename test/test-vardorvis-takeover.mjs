@@ -128,4 +128,71 @@ const takeoverAt = (T) => takeOverRecording(recording, T).config.encounterConfig
   assert.deepEqual(engine.player().position, meAt(62));
   assert.deepEqual([...engine.worldState.actors.keys()].filter((key) => key.startsWith("vardorvis-head")).length, 1);
 }
+
+// A malformed event in the middle must not disappear. A final interrupted write is recoverable.
+const text = writeVardorvisFight().text;
+const [header, ...body] = text.split("\n");
+for (const bad of ["{", "null", "{}", JSON.stringify({ t: Number.MAX_SAFE_INTEGER, e: "tick" })]) {
+  assert.throws(() => parseRecording([header, bad, ...body].join("\n")),
+    (err) => err.reason === "invalid-line" && err.details.line === 2);
+}
+assert.equal(parseRecording(text + '\n{"t":').lastTick, recording.lastTick);
+assert.throws(() => parseRecording(text + "\n{\n"), { reason: "invalid-line" });
+assert.throws(() => parseRecording([JSON.stringify({ ...JSON.parse(header), format: 7 }), ...body].join("\n")), { reason: "unsupported-format" });
+assert.equal(playOn(132, 0).engine.encounter.axeSetsSinceStrangle, 0);
+assert.equal(playOn(132, 2).engine.encounter.axeSetsSinceStrangle, 1);
+
+// Exercise the listener without opening a browser, including an opener navigated to a different origin.
+const { listenForRecordingTakeover } = await import("../client/replay/recordingTakeover.js");
+const replies = [];
+const opener = { postMessage: (message) => replies.push(message) };
+const origin = "https://sim.example";
+let listener, entered = 0;
+globalThis.window = { location: { origin, search: "?takeover=opener" }, opener,
+  addEventListener: (_, fn) => { listener = fn; }, removeEventListener: () => { listener = null; } };
+const stop = listenForRecordingTakeover({ enterEncounter: () => entered++, notify() {} });
+const data = { type: "openscim:takeover", version: 1, recording: text, tick: 62 };
+listener({ source: {}, origin, data });
+for (const other of ["null", "https://outside.wiki.example", "https://unrelated.example"]) listener({ source: opener, origin: other, data });
+assert.equal(replies.length, 1);
+for (const invalid of [{ version: 2 }, { tick: "62" }, { tick: -1 }, { kind: [] }, { recording: {} }]) {
+  listener({ source: opener, origin, data: { ...data, ...invalid } });
+  assert.equal(replies.at(-1).reason, "invalid-message");
+}
+assert.equal(entered, 0);
+listener({ source: opener, origin: "https://outside.wiki", data });
+assert.equal(entered, 1);
+stop();
+delete globalThis.window;
+
+// A late start stays practice after a serialized replay or a restart.
+const { rebuildEngineAtReplayFrame } = await import("../client/engine/replay.js");
+const { createCombatAchievementsTracker } = await import("../client/combatAchievements/tracker.js");
+const { createCombatAchievementsStore } = await import("../client/combatAchievements/store.js");
+{
+  const { engine } = playOn(132, 0);
+  const tracker = createCombatAchievementsTracker({ store: createCombatAchievementsStore({ getItem: () => null, setItem() {} }) });
+  const config = JSON.parse(JSON.stringify(engine.getEngineRunConfig()));
+  const frames = [{ input: null, actions: [], events: [], state: {} }];
+  for (let t = 133; t <= 135; t++) {
+    const input = meAt(t);
+    engine.advanceTick(input);
+    frames.push({ input, actions: [], events: engine.getLastTickEvents(), state: engine.getState() });
+    tracker.observe(engine, engine.getLastTickEvents());
+    assert.ok(tracker.currentRun().assisted.has("started part-way"));
+  }
+  const rebuilt = rebuildEngineAtReplayFrame(config, frames, 3, objTypeLoader);
+  assert.ok(rebuilt);
+  assert.deepEqual(rebuilt.getEncounterSnapshot(), engine.getEncounterSnapshot());
+  assert.deepEqual(rebuilt.player().position, engine.player().position);
+  rebuilt.clearReplayTakeoverWork();
+  for (const run of [rebuilt, engine]) {
+    run.reset();
+    run.advanceTick(meAt(133));
+    tracker.observe(run, run.getLastTickEvents());
+    assert.ok(tracker.currentRun().assisted.has("started part-way"));
+    assert.equal(tracker.currentRun().before, undefined);
+  }
+}
+
 console.log("Vardorvis taken over from a recording plays on from its moment");
