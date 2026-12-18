@@ -20,7 +20,7 @@
 // The game's dice are not in a recording, and a hit or a screech in flight cannot be carried as the server had
 // it, so a run that takes over while he attacks begins on the tick before that turn, which he takes again: his
 // spit or slam until it has landed (2 ticks), his screech until its carrion lies (9 ticks). How many turns his
-// rotation has left is drawn again (as he draws it: 4 to 7 in all), knowing how many he has taken. The bile of a
+// rotation has left is drawn again (as he draws it: 4 to 8 in all), knowing how many he has taken. The bile of a
 // spit that has landed and not yet fallen falls on its recorded tiles.
 //
 // Not carried: the burn of fire spells on him, a drain on his stats, the punish of a slam landing at the tick.
@@ -203,7 +203,7 @@ export function readMaggotKingTakeover(observation, { toLocal, recording }, rule
   let style = lastFar ?? "range";
   if (phase === "distant" && !rotation.length && lastScreech !== null && lastFar) style = lastFar === "range" ? "magic" : "range";
   const speed = phase === "melee" ? rules.slamSpeed : lastScreech === null ? rules.firstSpeed : rules.distantSpeed;
-  // The turns his rotation has left, as few and as many as can be (he draws 4 to 7 in all as it begins): none when
+  // The turns his rotation has left, as few and as many as can be (he draws 4 to 8 in all as it begins): none when
   // the screech is what he takes again, at least the attack he takes again.
   const done = rotation.length;
   const [fewest, most] = rules.rotation;
@@ -292,7 +292,7 @@ export function readMaggotKingTakeover(observation, { toLocal, recording }, rule
       boss: { position: kingTile, hp },
       begun: turns.length > 0,
       phase, style, speed, final, filled, movement,
-      rotationLeft,
+      rotationLeft, turnsTaken: done,
       nextAt: rel(nextAt),
       screechAt: rel(lastScreech),
       slam,

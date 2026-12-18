@@ -91,6 +91,7 @@ export function readVardorvisTakeover(observation, { kind, toLocal }, rules) {
     strangleDue: false,
     strangles: animsOf([rules.seqs.strangleStart]).length,
     lastSetWasStrangle: false,
+    axeSetsSinceStrangle: rules.strangle.axeSetsBetween,
     tendrils: [],
     axes: [],
     heads: [],
@@ -157,14 +158,16 @@ export function readVardorvisTakeover(observation, { kind, toLocal }, rules) {
     result.nextAxesTick = fightStart + version.axeClock.first;
   }
   result.lastSetWasStrangle = lastStrangle !== null && lastStrangle > (lastSet ?? -Infinity);
+  if (lastStrangle !== null) result.axeSetsSinceStrangle = setTicks.filter((t) => t > lastStrangle).length;
   if (result.nextAxesTick <= T) {
-    if (hp < version.specialsHp && !result.lastSetWasStrangle) {
+    if (hp < version.specialsHp && result.axeSetsSinceStrangle >= rules.strangle.axeSetsBetween) {
       // The set came due and nothing rose: it is a strangle, on his next slot.
       result.strangleDue = true;
+      result.axeSetsSinceStrangle = 0;
       result.lastSetWasStrangle = true;
       result.nextAxesTick = null;
     } else {
-      // The game's clock ran ahead of the simulator's (its first awakened set: OBS 9 ticks, the simulator's 14).
+      // The game's clock ran ahead of the simulator's.
       result.nextAxesTick = T + 1;
       notes.push("axe-clock");
     }
