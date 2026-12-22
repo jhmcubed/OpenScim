@@ -232,6 +232,15 @@ export const orbActorId = "duke-orb";
 // Where the orb is `age` ticks into its pass from `fromX`.
 export const orbX = (fromX, age) => fromX + Math.sign(orbRow.east + orbRow.west - 2 * fromX) * Math.max(0, Math.min(age, orbPassTicks) - 1);
 
+const orbActor = (x) => ({
+  id: orbActorId, kind: "npc", role: "npc", npcTypeId: ids.orb, archetypeId: orbActorId, size: 1, alive: true,
+  position: [x, orbRow.y], previousPosition: [x, orbRow.y], facing: 0,
+  untargetable: true, blocksNpcMovement: false, passThruNpcs: true, history: new Map(),
+  vitals: { hp: 1, maxHp: 1 },
+  combat: { attackSpeed: 1, attackRange: 0, attackStyle: "typeless", nextActionTick: Infinity, targetId: null, lastAttackTick: null,
+    animations: { idle: seqs.orbIdle, walk: seqs.orbWalk, run: seqs.orbWalk, attack: null, death: null } },
+});
+
 const key = ([x, y]) => x + "," + y;
 const pillarTiles = new Set(pillars.flatMap(([x, y]) => [0, 1, 2].map((dx) => key([x + dx, y]))));
 const inFootprint = ([x, y]) => x >= bossStart[0] && x < bossStart[0] + bossSize && y >= bossStart[1] && y < bossStart[1] + bossSize;
@@ -381,6 +390,14 @@ class DukeSucellusEncounter {
     this.spits = taken.spits.map(({ at, endAt }) => ({ tick: at, endTick: endAt }));
     this.clouds = taken.clouds.map(({ vent, riseAt, hurtFrom, endAt }) => ({ vent: [...vent], riseTick: riseAt, hurtFrom, endTick: endAt }));
     this.carriedShots = taken.shots.map((shot) => ({ ...shot })); // his magic in the air, { landsAt }
+    if (this.version.bile) {
+      if (taken.bile) this.bile = { tick: taken.bile.at, landed: taken.bile.landed ? taken.bile.at : null };
+      // Not told by the recording whether it follows the volley under way: drawn, as when he starts one.
+      else if (taken.bileDrawn !== null && this.random() < bileChance) this.bile = { tick: taken.bileDrawn, landed: null };
+      this.pools = new Map(taken.pools.map((tile) => [key(tile), [...tile]]));
+      this.trail = taken.trail.map((tile) => [...tile]);
+    }
+    if (this.version.orb && taken.orb) this.orb = { warnTick: taken.orb.warnAt, fromX: taken.orb.fromX, pass: taken.orb.pass && { ...taken.orb.pass } };
   }
   getSeeds() {
     return { encounterSeed: this.seed };
@@ -416,10 +433,12 @@ class DukeSucellusEncounter {
       // A run that takes over: him as hurt as the recording had him, his next action on its tick, and not to be
       // attacked till the tick after he wakes (rouse).
       boss.vitals.hp = taken.hp;
-      boss.combat.nextActionTick = taken.nextAt;
+      boss.combat.nextActionTick = taken.nextAt + (this.version.bile && taken.bileDrawn !== null && this.bile ? bileTicks : 0);
       if (taken.wakeAt + attackableTicks > 0) boss.attackBlockedUntilTick = taken.wakeAt + attackableTicks;
     }
-    return [boss];
+    // The orb where the recording had it, its pass going on.
+    const pass = taken && this.orb?.pass;
+    return pass ? [boss, orbActor(orbX(pass.fromX, -pass.start))] : [boss];
   }
   moveNpc(npc, context) {
     // He never moves; the orb rolls along the row in front of him.
@@ -691,14 +710,7 @@ class DukeSucellusEncounter {
     if (context.tick === orb.warnTick + orbWarnTicks) {
       const tile = [orb.fromX, orbRow.y];
       if (context.world.getNpc(orbActorId)) context.despawnNpc(orbActorId);
-      context.spawnNpc({
-        id: orbActorId, kind: "npc", role: "npc", npcTypeId: ids.orb, archetypeId: orbActorId, size: 1, alive: true,
-        position: [...tile], previousPosition: [...tile], facing: 0,
-        untargetable: true, blocksNpcMovement: false, passThruNpcs: true, history: new Map(),
-        vitals: { hp: 1, maxHp: 1 },
-        combat: { attackSpeed: 1, attackRange: 0, attackStyle: "typeless", nextActionTick: Infinity, targetId: null, lastAttackTick: null,
-          animations: { idle: seqs.orbIdle, walk: seqs.orbWalk, run: seqs.orbWalk, attack: null, death: null } },
-      });
+      context.spawnNpc(orbActor(orb.fromX));
       graphics.push({ spotAnimId: spots.orbSpawn, target: tileTarget(tile), height: 0, delayCycles: 0 });
       orbCame = true;
       orb.pass = { start: context.tick, fromX: orb.fromX, hit: false };
@@ -784,9 +796,9 @@ export const dukeTakeoverRules = {
   // of his death the game's death line has this id (one kill of three).
   ids: { ...ids, dying: 12192 },
   seqs,
-  projectiles: { magic: spots.magicProjectile, gas: spots.gasProjectile },
+  projectiles: { magic: spots.magicProjectile, gas: spots.gasProjectile, bile: spots.bileProjectile },
   // OBS (Outside): the game's messages as the last of the poison shows on him and as a gaze is avoided.
-  messages: { waking: "Duke is waking up.", avoided: "You manage to avoid Duke Sucellus' gaze." },
+  messages: { waking: "Duke is waking up.", avoided: "You manage to avoid Duke Sucellus' gaze.", bile: bileMessage },
   room, // the asylum's floor, the row before him included
   playerStart,
   vents,
@@ -795,6 +807,8 @@ export const dukeTakeoverRules = {
   autosPerGaze, firstGasAutos, gazeCheckTicks, gazeHitTicks, sightTicks, gazeTicks,
   spitOffsets, furtherSpitTicks, gasHolderTicks, gasWarnTicks, gasLifeTicks, enragedGasLifeTicks,
   gasInterval,
+  bile: { share: bileShare, ticks: bileTicks, poolsUntil: bilePoolsUntil, clearTicks: bileClearTicks },
+  orb: { share: orbShare, warning: spots.orbWarning, warnTicks: orbWarnTicks, passTicks: orbPassTicks, row: orbRow, xAt: orbX },
 };
 
 export const dukeDefinition = {
