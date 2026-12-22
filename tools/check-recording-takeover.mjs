@@ -26,6 +26,17 @@
 //   orbs            the order of the orbs of a manticore that charges the game's
 //   hits            what was on its way to the player lands on the ticks the game's hitsplats came
 //
+// For Sol Heredit, played on for up to 20 ticks or until his next phase in the recording:
+//   attack      his next attack on the game's tick
+//   tile        he stands on the game's tile until then
+//   ground      a spear or shield under way hits the game's tiles
+//   triple      a hitsplat on the player on each tick a triple attack under way hits
+//   crystals, charge, beam  the crystals on the game's tiles and their next charge on its tick, until the attack after
+//               his next (what it is, the run draws); a charge's beams on their tick
+//   orbs        Solarflare's orbs on the game's tiles
+//   enrage sand the next single strike of the last phase on a tick the run strikes on too (one on burning sand shows
+//               nothing)
+//
 // For the Maggot King, every 10th tick too (--every=N), played on for up to 20 ticks:
 //   turn     his first turn in the run (a spit, a slam or a screech) on the game's tick
 //   kind     its kind the game's (the rotation's style, or a slam), where both are attacks: whether the rotation
@@ -107,6 +118,10 @@ const { takeOverRecording, localTileOf } = await import("../client/engine/record
 const { encounterRegistry } = await import("../client/encounters/registry.js");
 const { colosseumTakeoverRules } = await import("../client/encounters/colosseum/ColosseumEncounter.js");
 const { readWave } = await import("../client/encounters/colosseum/waveTakeover.js");
+const { readSolFight } = await import("../client/encounters/sol-heredit/takeover.js");
+const { solPhases } = await import("../client/encounters/sol-heredit/phases.js");
+const { colosseumSpotAnimIds } = await import("../client/encounters/sol-heredit/constants.js");
+const { modifierNpcTypeIds } = await import("../client/encounters/colosseum/constants.js");
 const { maggotKingTakeoverRules } = await import("../client/encounters/maggot-king/encounter.js");
 const { readMaggotKingFight } = await import("../client/encounters/maggot-king/takeover.js");
 const { araxxorTakeoverRules } = await import("../client/encounters/araxxor/encounter.js");
@@ -174,6 +189,10 @@ for (const file of files) {
     }
     if (taken.kind === "colosseum") {
       checkColosseum(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind === colosseumTakeoverRules.sol.kind) {
+      checkSol(recording, T, taken, name);
       continue;
     }
     if (taken.kind === "maggot_king") {
@@ -329,6 +348,63 @@ function checkColosseumFight(recording, T, taken, at, toLocal, ticks) {
     const read = fight.monsters.find((monster) => monster.kind === kind && String(monster.position) === String(from));
     for (const [place, [, style]] of orbs) if (read.charging) count("orbs", order[place] === style, `${at}: orb ${place} game ${style}, run ${order}`);
   }
+}
+
+// Sol Heredit taken over at T, until he changes phase or dies in the recording (the run's player does not attack).
+function checkSol(recording, T, taken, name) {
+  const { takeover } = taken.config.encounterConfig.options;
+  const at = `${name} ${T}`;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const { boss, says, launches, charges, fires, crystals, strikes, playerTiles, deathTick } = readSolFight(recording, T + takeover.landedTick, toLocal, colosseumTakeoverRules.sol);
+  const taunts = solPhases.map(({ taunt }) => taunt);
+  const last = Math.min(T + 20, Math.max(...boss.tiles.keys()), (deathTick ?? Infinity) - 1, (says.find(({ t, text }) => t > T && taunts.includes(text))?.t ?? Infinity) - 1);
+  const orbs = recording.lines.filter((line) => line.e === "tick" && line.t > T && line.t <= last).map((line) => [line.t, line.npcs.filter((npc) => npc.who.id === modifierNpcTypeIds.solarflare).map((npc) => String(toLocal(npc.tile))).sort().join(" ")]);
+  const landed = new Map();
+  for (const line of recording.lines) if (line.e === "gfx" && colosseumSpotAnimIds.solMelee.includes(line.id) && line.t > T && line.t <= last) (landed.get(line.t) ?? landed.set(line.t, new Set()).get(line.t)).add(String(toLocal(line)));
+  const pending = engine.encounter.boss.state.scheduler.pendingGround;
+  const triples = engine.encounter.boss.state.scheduler.pendingTriple.map((hit) => T + hit.tick);
+  // What his next attack is, the run draws: his tile is compared until it, the crystals until the one after.
+  const [next = Infinity, afterNext = Infinity] = launches.map(({ t }) => t).filter((t) => t > T);
+  const isCrystalToCome = engine.encounter.pendingTransitions.some(({ kind }) => kind === "crystal");
+  const run = { launches: [], charges: [], fires: [], ground: null, off: null, orbsOff: null, crystalsOff: null };
+  for (let t = T + 1; t <= last; t++) {
+    engine.advanceTick(playerTiles.get(t) ?? engine.player().position);
+    const visuals = engine.getLastTickEvents().filter((event) => event.type === "colosseum_visual");
+    const clips = visuals.flatMap((event) => event.animations.map((animation) => `${animation.actorId.replace(/_\d$/, "")} ${animation.clipId}`));
+    const launch = clips.find((clip) => /^sol_heredit (spear|shield|grapple|triple|tripleShort)$/.test(clip));
+    if (launch) run.launches.push(t);
+    const isAlike = t < Math.min(afterNext, run.launches[1] ?? Infinity);
+    if (isAlike && clips.includes("sol_crystal charge")) run.charges.push(t);
+    if (clips.includes("sol_crystal attack")) run.fires.push(t);
+    const graphics = visuals.flatMap((event) => event.graphics);
+    const ground = graphics.filter(({ spotAnimId }) => colosseumSpotAnimIds.solMelee.includes(spotAnimId)).map((graphic) => String(graphic.position));
+    if (ground.length > 0) run.ground ??= { t, tiles: ground.sort().join(" ") };
+    if (t <= next && String(engine.encounter.boss.position) !== String(boss.tiles.get(t))) run.off ??= `${t}: game ${boss.tiles.get(t)}, run ${engine.encounter.boss.position}`;
+    const orbTiles = engine.encounter.modifierEffects.orbs(engine.worldState).map((orb) => String(orb.position)).sort().join(" ");
+    const game = orbs.find(([tick]) => tick === t)?.[1];
+    if (orbTiles !== game) run.orbsOff ??= `${t}: game ${game}, run ${orbTiles}`;
+    const crystalTiles = (tiles) => tiles.filter(Boolean).map(String).sort().join(" ");
+    const theirs = crystalTiles([...crystals.values()].map((crystal) => crystal.tiles.get(t)));
+    const ours = crystalTiles(engine.worldState.getNpcs().filter((npc) => npc.id.startsWith("sol_crystal")).map((npc) => npc.position));
+    if (isAlike) run.alikeTill = t;
+    if (isAlike && theirs !== ours) run.crystalsOff ??= `${t}: game ${theirs}, run ${ours}`;
+  }
+  const within = (ticks) => ticks.find((t) => t > T && t <= last) ?? null;
+  const launched = within(launches.map(({ t }) => t));
+  count("attack", launched === (run.launches[0] ?? null), `${at}: game ${launched}, run ${run.launches[0]}`);
+  count("tile", run.off === null, `${at}: ${run.off}`);
+  if (pending && T + pending.resolveTick <= last) count("ground", run.ground?.tiles === [...(landed.get(T + pending.resolveTick) ?? [])].sort().join(" "), `${at}: on ${T + pending.resolveTick}`);
+  if (takeover.crystals.length > 0 && !isCrystalToCome) count("crystals", run.crystalsOff === null, `${at}: ${run.crystalsOff}`);
+  const charge = charges.find((t) => t > T && t <= run.alikeTill) ?? null;
+  if (takeover.crystals.length > 0) count("charge", charge === (run.charges[0] ?? null), `${at}: game ${charge}, run ${run.charges[0]}`);
+  if (takeover.beams.round && T + takeover.beams.round.chargeTick + takeover.beams.round.chargeTicks <= last) count("beam", within(fires) === (run.fires[0] ?? null), `${at}: game ${within(fires)}, run ${run.fires[0]}`);
+  if (takeover.modifiers.solarflare) count("orbs", run.orbsOff === null, `${at}: ${run.orbsOff}`);
+  const strike = within(strikes.map(({ t }) => t).filter((t) => t >= T + takeover.enrageSandTick));
+  if (takeover.enrageSandTick !== null && strike !== null) count("enrage sand", (strike - T - takeover.enrageSandTick) % colosseumTakeoverRules.sol.enrageSandIntervalTicks === 0, `${at}: game ${strike}, run ${T + takeover.enrageSandTick}`);
+  const splats = new Set(recording.lines.filter((line) => line.e === "hit" && line.who?.k === "me" && colosseumTakeoverRules.attackHitsplatTypes.includes(line.type)).map((line) => line.t));
+  for (const t of triples.filter((tick) => tick <= last)) count("triple", splats.has(t), `${at}: ${t}`);
 }
 
 // The Maggot King taken over at T: his first turn in the run, and the bile under way, against what the game did.

@@ -35,6 +35,8 @@ const notes = {
   "rune-pouch-quiver-blowpipe": "your rune pouch, quiver and blowpipe aren't carried",
   "timers": "boost, regeneration and eating timers start fresh",
   "wave-restarted": "the wave starts over, since this modifier can't be carried through the middle of a wave yet",
+  "bees-restarted": "the bee swarms come in again, since where they stood isn't carried yet",
+  "totem-restarted": "the healing totem appears anew, with all its hitpoints",
   "attack-in-flight": "an attack still on its way to you as the recording ends isn't carried",
   "orb-order-drawn": "a manticore's orbs weren't showing yet, so their order is drawn",
   "slash-in-flight": "his slash of that tick isn't carried",

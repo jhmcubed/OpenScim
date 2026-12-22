@@ -11,7 +11,7 @@ installHooks();
 globalThis.self ??= globalThis;
 globalThis.location ??= { pathname: "/" };
 const { buildSimulationEngine } = await import("../client/engine/createSimulationEngine.js");
-const { parseRecording, RecordingError } = await import("../client/engine/gameRecording.js");
+const { parseRecording } = await import("../client/engine/gameRecording.js");
 const { takeOverRecording } = await import("../client/engine/recordingTakeover.js");
 const { writeColosseumRun } = await import("./colosseum-recording.mjs");
 
@@ -117,15 +117,24 @@ function playOn(T, count) {
 }
 
 {
-  // Sol Heredit's fight, after wave 11, is not taken over yet.
+  // After wave 11: Minimus comes with the offer before Sol Heredit; once it is made (Myopia, on 46), till he lands,
+  // the run begins with the offer again (test-sol-heredit-takeover.mjs has his fight).
   const lines = [
     { t: 0, e: "header", format: 6, area: "Fortis Colosseum" },
     { t: 10, e: "chat", type: "GAMEMESSAGE", text: "@mes_hl_red@Wave: 11" },
     { t: 40, e: "chat", type: "GAMEMESSAGE", text: "Wave 11 completed! Wave duration: @mes_hl_red@0:18.00" },
+    { t: 46, e: "widget_close", group: 865 },
+    { t: 46, e: "var", varp: 4128, varbit: 9795, value: 1 },
   ];
   const tickLines = recording.lines.filter((line) => line.e === "tick" || line.e === "stat" || line.e === "items").filter((line) => line.t <= 50);
-  const sol = parseRecording([...lines, ...tickLines].sort((a, b) => a.t - b.t).map((line) => JSON.stringify(line)).join("\n"));
-  assert.throws(() => takeOverRecording(sol, 45), (error) => error instanceof RecordingError && error.reason === "sol-heredit");
+  const last = parseRecording([...lines, ...tickLines].sort((a, b) => a.t - b.t).map((line) => JSON.stringify(line)).join("\n"));
+  for (const [asked, begun] of [[42, 42], [48, 45]]) {
+    const taken = takeOverRecording(last, asked);
+    assert.deepEqual([taken.kind, taken.tick], ["colosseum", begun]);
+    const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: 5 }, { encounterSeed: 7 });
+    for (let n = 1; n <= 3; n++) engine.advanceTick(taken.config.startPosition);
+    assert.deepEqual([engine.encounter.phase, engine.encounter.offer.wave, engine.encounter.modifiers], ["intermission", 12, {}]);
+  }
 }
 
 console.log("colosseum takeover: ok");

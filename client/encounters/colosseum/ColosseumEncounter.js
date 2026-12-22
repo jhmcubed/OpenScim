@@ -92,7 +92,8 @@ import { shockwaveNpcDefinition } from "./shockwave.js";
 import { minotaurNpcDefinition, smashPlan } from "./minotaur.js";
 import { emitInfernoVisual } from "../inferno/events.js";
 import { colosseumCombatAchievements } from "./combatAchievements.js";
-import { warbandArcherNpcTypeId, warbandSeerNpcTypeId, warbandBerserkerNpcTypeId } from "../sol-heredit/constants.js";
+import { warbandArcherNpcTypeId, warbandSeerNpcTypeId, warbandBerserkerNpcTypeId, warbandProjectileFlights, solHereditNpcTypeId, healingTotemNpcTypeId } from "../sol-heredit/constants.js";
+import { beamPrepareLeadTicks, enragedBeamCooldownTicks, beamChargeTicks, getResumeAfterFireTicks } from "../sol-heredit/lightBeams.js";
 
 const monsterDefinitions = {
   shaman: shamanNpcDefinition,
@@ -941,6 +942,34 @@ export const colosseumTakeoverRules = {
   fallingJavelinSpot: highJavelinSpotAnimIds.falling,
   fallingJavelinDrawnAfter: 3,
   bindImmunityTicks,
+  // --- Sol Heredit's fight (../sol-heredit/takeover.js) ---
+  sol: {
+    kind: "sol_heredit",
+    npcTypeId: solHereditNpcTypeId,
+    maxHp: getMonsterHitpoints(solHereditNpcTypeId),
+    modifierIds: solHereditModifiers.map(({ id }) => id),
+    crystalNpcTypeId: 12824,
+    totemNpcTypeId: healingTotemNpcTypeId,
+    beesNpcTypeId: modifierNpcTypeIds.bees,
+    beesSpawnTick: 8,
+    totemRespawnTicks: 200,
+    warbanderRoleOfNpc: warbandRoleOfNpc,
+    warbanderHitpoints: (role) => getMonsterHitpoints(warbanderRoleConfigs[role].npcTypeId),
+    berserkerAttackSequence: warbanderRoleConfigs.berserker.seqs.attack,
+    berserkerLandsAfter: warbanderRoleConfigs.berserker.plan.impactDelayTicks,
+    isWarbandProjectile: ({ id }) => [warbandProjectileFlights.archer, warbandProjectileFlights.seer].some(({ spotAnimId }) => spotAnimId === id),
+    landsAfter: (projectile) => colosseumTakeoverRules.landsAfter(projectile),
+    attackHitsplatTypes: [12, 16, 43],
+    beamPrepareLeadTicks,
+    enragedBeamCooldownTicks,
+    beamChargeTicks,
+    resumeAfterFireTicks: getResumeAfterFireTicks,
+    sandPoolTicks: 5,
+    groundAttackTicks: 3,
+    enrageSandIntervalTicks: 3,
+    enrageSandFirstTicks: 6,
+    guaranteedMaxHitTicks: 5,
+  },
   // A wave's monsters under way in the order of their turns: as placed (by the tiles they were placed on, which
   // tell a Quartet's fourth, its fellows dead or not), then the reinforcements.
   orderMonsters(monsters) {
