@@ -4,8 +4,8 @@
 //
 //   his phase        the lines he says as it changes (phases.js has them)
 //   his attacks      by their sequences, or by where a spear or shield lands 3 ticks later: a sequence that follows
-//                    itself before it has ended is not sent again. What the next may be is counted from all of them so far: the variant of a
-//                    spear or shield, how long since a special one, the tick of the next
+//                    itself before it has ended is not sent again. What the next may be is counted from all of them
+//                    so far: the variant of a spear or shield, how long since a special one, the tick of the next
 //   his hitpoints    his hitsplats, kept to what his health bar shows
 //   the grapple      the slot by what he says; the game's line of a parry ends it before its fourth tick
 //   the crystals     NPCs on the arena's edges: a step every second tick, held while they charge. Their charge and
