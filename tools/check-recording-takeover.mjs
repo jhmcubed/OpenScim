@@ -130,6 +130,12 @@
 //   healers  each of them on the game's tile until then, or until the first of them turns back to Jad in the run
 //   swings   the ticks the ones on the player swing at him, over the same ticks
 //   landing  an attack released before the takeover hitting the player on the game's tick
+//
+// For General Graardor, every 10th tick too (--every=N), played on for up to 20 ticks (not past his death):
+//   attack   his first attack in the run on the game's tick
+//   place    him on the game's tile at each tick to then
+//   guards   each attack of his bodyguards at the player on the game's tick, for the ones that shoot
+//   landing  each shot in the air hitting the player on the game's tick, for what the game's player took
 import { existsSync, readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { cacheZip, loadEnvironment } from "./determinism/harness.mjs";
@@ -153,6 +159,8 @@ const { readOcellusFight } = await import("../client/encounters/ocellus/takeover
 const { readZebakFight } = await import("../client/toa/zebak/takeover.js");
 const { jadTakeoverRules } = await import("../client/encounters/fight-caves-jad/encounter.js");
 const { readJadFight } = await import("../client/encounters/fight-caves-jad/takeover.js");
+const { graardorTakeoverRules } = await import("../client/encounters/general-graardor/encounter.js");
+const { readGraardorFight } = await import("../client/encounters/general-graardor/takeover.js");
 const { maggotKingTakeoverRules } = await import("../client/encounters/maggot-king/encounter.js");
 const { readMaggotKingFight } = await import("../client/encounters/maggot-king/takeover.js");
 const { araxxorTakeoverRules } = await import("../client/encounters/araxxor/encounter.js");
@@ -192,7 +200,7 @@ const refused = {};
 const ocellusFights = new Map(), zebakFights = new Map();
 // The monsters of the Colosseum walk round its pillars and lose sight of the player behind them, and Zebak's jugs and
 // clouds keep to his platform (Jad's healers walk round the cave's rocks): these arenas come from the game cache, where `npm run assets` has left one.
-if (existsSync(cacheZip)) for (const kind of ["colosseum", "zebak", jadTakeoverRules.kind]) await (await loadEnvironment()).prepareArena(kind);
+if (existsSync(cacheZip)) for (const kind of ["colosseum", "zebak", jadTakeoverRules.kind, graardorTakeoverRules.kind]) await (await loadEnvironment()).prepareArena(kind);
 else console.error("no game cache: the Colosseum's pillars, Zebak's platform and the Fight Caves' rocks are not there");
 
 for (const file of files) {
@@ -239,6 +247,10 @@ for (const file of files) {
     }
     if (taken.kind === jadTakeoverRules.kind) {
       checkJad(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind === graardorTakeoverRules.kind) {
+      checkGraardor(recording, T, taken, name);
       continue;
     }
     if (taken.kind === "maggot_king") {
@@ -614,6 +626,35 @@ function checkJad(recording, T, taken, name) {
   count("healers", run.off === null, `${at}: ${run.off}`);
   const swings = called.flatMap((healer) => within(healer.swings).map((t) => `${t} ${areaOf(healer)}`)).sort();
   if (takeover.healers.some(({ fighting }) => fighting)) count("swings", String(swings) === String(run.swings.sort()), `${at}: game ${swings}, run ${run.swings}`);
+}
+
+// General Graardor taken over at T. The run's player does not attack.
+function checkGraardor(recording, T, taken, name) {
+  const { takeover } = taken.config.encounterConfig.options;
+  const at = `${name} ${T}`;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
+  const { actors, playerHits } = readGraardorFight(recording, T, toLocal, graardorTakeoverRules);
+  const playerTiles = new Map(recording.lines.filter((line) => line.e === "tick").map((line) => [line.t, toLocal(line.me.tile)]));
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const last = Math.min(T + 20, recording.lastTick, (actors.graardor.goneTick ?? Infinity) - 1);
+  const first = actors.graardor.attacks.find((t) => t > T && t <= last);
+  const run = { attack: undefined, off: null, steelwill: [], grimspike: [] };
+  for (let t = T + 1; t <= last; t++) {
+    engine.advanceTick(playerTiles.get(t) ?? engine.player().position);
+    const clips = engine.getLastTickEvents().filter((event) => event.type === "inferno_visual").flatMap((event) => event.animations);
+    if (clips.some(({ actorId, clipId }) => actorId === "general_graardor" && ["melee", "ranged"].includes(clipId))) run.attack ??= t;
+    for (const role of ["steelwill", "grimspike"]) if (clips.some(({ actorId, clipId }) => actorId === `sergeant_${role}` && clipId === "attack")) run[role].push(t);
+    const position = engine.worldState.getNpc("general_graardor")?.position;
+    if (t <= (first ?? last) && String(position) !== String(actors.graardor.tiles.get(t))) run.off ??= `${t}: game ${actors.graardor.tiles.get(t)}, run ${position}`;
+  }
+  count("attack", run.attack === first, `${at}: game ${first}, run ${run.attack}`);
+  count("place", run.off === null, `${at}: ${run.off}`);
+  for (const role of ["steelwill", "grimspike"]) {
+    const game = (actors[role]?.attacks ?? []).filter((t) => t > T && t <= last);
+    count("guards", String(game) === String(run[role]), `${at}: ${role}, game ${game}, run ${run[role]}`);
+  }
+  for (const { tick, damage } of takeover.landing) count("landing", damage === 0 || (playerHits.get(T + tick)?.includes(damage) ?? false), `${at}: ${T + tick} ${damage}`);
 }
 
 function checkMaggotKing(recording, T, taken, name) {
