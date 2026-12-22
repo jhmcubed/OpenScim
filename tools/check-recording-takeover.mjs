@@ -37,6 +37,13 @@
 //   enrage sand the next single strike of the last phase on a tick the run strikes on too (one on burning sand shows
 //               nothing)
 //
+// For Ocellus, every 10th tick too (--every=N), played on for up to 20 ticks, by the stage of his fight the run catches
+// up from (travel, blade, void, island: encounters/ocellus/rehearsal.js):
+//   <stage> <sequence>  each of his sequences in the game and in the run, on the same tick in both
+//   <stage> insolence   each tick a band of Insolence shows
+//   travel tile         he stands on the game's tile on every tick until he charges
+// His throws and swings are not compared: the game sends no sequence that goes on into the same one.
+//
 // For the Maggot King, every 10th tick too (--every=N), played on for up to 20 ticks:
 //   turn     his first turn in the run (a spit, a slam or a screech) on the game's tick
 //   kind     its kind the game's (the rotation's style, or a slam), where both are attacks: whether the rotation
@@ -122,6 +129,8 @@ const { readSolFight } = await import("../client/encounters/sol-heredit/takeover
 const { solPhases } = await import("../client/encounters/sol-heredit/phases.js");
 const { colosseumSpotAnimIds } = await import("../client/encounters/sol-heredit/constants.js");
 const { modifierNpcTypeIds } = await import("../client/encounters/colosseum/constants.js");
+const ocellusIds = await import("../client/encounters/ocellus/ids.js");
+const { readOcellusFight } = await import("../client/encounters/ocellus/takeover.js");
 const { maggotKingTakeoverRules } = await import("../client/encounters/maggot-king/encounter.js");
 const { readMaggotKingFight } = await import("../client/encounters/maggot-king/takeover.js");
 const { araxxorTakeoverRules } = await import("../client/encounters/araxxor/encounter.js");
@@ -157,6 +166,8 @@ const count = (name, same, detail) => {
   else totals[name].differ.push(detail);
 };
 const refused = {};
+// A raid's recording is long: each fight of Ocellus in one is read once.
+const ocellusFights = new Map();
 // The monsters of the Colosseum walk round its pillars and lose sight of the player behind them: its arena comes from
 // the game cache, where `npm run assets` has left one.
 if (existsSync(cacheZip)) await (await loadEnvironment()).prepareArena("colosseum");
@@ -179,7 +190,8 @@ for (const file of files) {
   const madAngel = lines.some((line) => madAngelTakeoverRules.ids.forms.includes(line.who?.id));
   const archiveGuardian = lines.some((line) => archiveGuardianTakeoverRules.ids.forms.includes(line.who?.id));
   const zulrah = lines.some((line) => zulrahTakeoverRules.ids.forms.includes(line.who?.id));
-  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian || zulrah ? every : 1) {
+  const ocellus = lines.some((line) => line.e === "npc_spawn" && line.who?.id === ocellusIds.npcTypeIds.dormant);
+  for (let T = recording.firstTick; T <= recording.lastTick - window; T += colosseum || ocellus || maggotKing || araxxor || leviathan || yama || madAngel || archiveGuardian || zulrah ? every : 1) {
     let taken;
     try {
       taken = takeOverRecording(recording, T);
@@ -193,6 +205,10 @@ for (const file of files) {
     }
     if (taken.kind === colosseumTakeoverRules.sol.kind) {
       checkSol(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind === "ocellus") {
+      checkOcellus(recording, T, taken, name);
       continue;
     }
     if (taken.kind === "maggot_king") {
@@ -405,6 +421,56 @@ function checkSol(recording, T, taken, name) {
   if (takeover.enrageSandTick !== null && strike !== null) count("enrage sand", (strike - T - takeover.enrageSandTick) % colosseumTakeoverRules.sol.enrageSandIntervalTicks === 0, `${at}: game ${strike}, run ${T + takeover.enrageSandTick}`);
   const splats = new Set(recording.lines.filter((line) => line.e === "hit" && line.who?.k === "me" && colosseumTakeoverRules.attackHitsplatTypes.includes(line.type)).map((line) => line.t));
   for (const t of triples.filter((tick) => tick <= last)) count("triple", splats.has(t), `${at}: ${t}`);
+}
+
+// Ocellus taken over at T: each sequence of his in the 20 ticks after it, and his tile in his first phase. The run's
+// player does not attack: the ticks he charges on, and the one his shield breaks on, are given the run as the recording
+// has them. (OBS, 48 charges and 71 Obliterations: the game takes a threshold as passed at 66.99 or 75.99 of a hundred,
+// and on the tick the hit lands; the simulator at 66.67 or 75, and a tick after.)
+function checkOcellus(recording, T, taken, name) {
+  const at = `${name} ${T}`;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
+  const fight = ocellusFight(recording, T, toLocal);
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const { encounter } = engine;
+  const { stage } = taken.config.encounterConfig.options.takeover;
+  const seqs = { ...ocellusIds.seqIds, ...ocellusIds.voidSeqs, ...ocellusIds.curseSeqs };
+  const compared = ["slam", "charge", "teleport", "release", "phase2Start", "enough", "phase3Start", "sweep", "spin", "untether", "obliterate", "destroy", "curseFloat", "curseLand", "curseBlast", "curseSiphon", "curseRelease"];
+  const last = Math.min(T + 20, recording.lastTick, (fight.dead ?? Infinity) - 1);
+  const run = new Set();
+  let off = null, now = T;
+  const charges = { charge: fight.charges, obliterate: fight.obliterations };
+  encounter.choose = (what, draw) => (charges[what] ? charges[what].includes(now) : draw());
+  // His shield breaks as the player's hit lands, before his turn of the tick.
+  const bossTurn = encounter.bossTurn.bind(encounter);
+  encounter.bossTurn = (boss, context) => {
+    if (now === fight.broken) encounter.breakShield(boss, context);
+    return bossTurn(boss, context);
+  };
+  if (fight.startedAt === null || fight.startedAt > T) return; // before the challenge starts the run starts it at once
+  for (let t = T + 1; t <= last; t++) {
+    now = t;
+    engine.advanceTick(fight.ticks.get(t)?.player ?? engine.player().position);
+    for (const event of engine.getLastTickEvents()) if (event.type === "inferno_visual") for (const { actorId, clipId } of event.animations) if (actorId === "ocellus" && compared.includes(clipId)) run.add(`${t} ${clipId}`);
+    if (engine.getLastTickEvents().some((event) => event.type === "inferno_visual" && event.graphics.some(({ spotAnimId }) => spotAnimId === ocellusIds.voidSpots.insolence))) run.add(`${t} insolence`);
+    const boss = engine.worldState.getNpc("ocellus");
+    const seen = fight.ticks.get(t);
+    // (As he charges he stands where he was, OBS; the simulator's takes his step of that tick.)
+    if (stage === "travel" && t < (fight.broken ?? Infinity) && !fight.charges.some((charge) => t >= charge && t < charge + 4) && seen && String(seen.boss) !== String(boss.position)) off ??= `${t}: game ${seen.boss}, run ${boss.position}`;
+  }
+  const game = new Set(fight.sequences.filter(({ t }) => t > T && t <= last).flatMap(({ t, a }) => compared.filter((clip) => seqs[clip] === a).map((clip) => `${t} ${clip}`)));
+  for (const [t, graphics] of fight.graphics) if (t > T && t <= last && graphics.some(({ id }) => id === ocellusIds.voidSpots.insolence)) game.add(`${t} insolence`);
+  for (const each of new Set([...game, ...run])) count(`${stage} ${each.split(" ")[1]}`, game.has(each) && run.has(each), `${at}: ${each} ${game.has(each) ? "game" : "run"} only`);
+  if (stage === "travel") count("travel tile", off === null, `${at}: ${off}`);
+}
+function ocellusFight(recording, T, toLocal) {
+  const known = (ocellusFights.get(recording) ?? []).find((fight) => fight.ticks.has(T));
+  if (known) return known;
+  const fight = readOcellusFight(recording, T, toLocal);
+  fight.sequences = recording.lines.filter((line) => line.e === "anim" && line.who?.k === "npc" && line.who.i === fight.index).map(({ t, a }) => ({ t, a }));
+  ocellusFights.set(recording, [...(ocellusFights.get(recording) ?? []), fight]);
+  return fight;
 }
 
 // The Maggot King taken over at T: his first turn in the run, and the bile under way, against what the game did.
