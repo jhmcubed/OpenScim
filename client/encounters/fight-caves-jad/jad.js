@@ -24,16 +24,16 @@ import { spotAnims } from "./ids.js";
 
 // --- numbers -------------------------------------------------------------------------------------------------------
 export const firstAttackTicks = 4; // OBS (Roe, jad.md 3.3): spawn + 4 (7 of 8 Jads)
-const attackSpeed = 8; // OBS (Roe, jad.md 3.2): 95 of 97 gaps; TABLE: 8
-const meleeSpeed = 4; // OBS (Roe, jad.md 3.2): 4 after a melee; WIKI: "every 4 ticks"
-const windupTicks = 3; // OBS (Roe, jad.md 2, 4): the fireball leaves, and the rocks fall, 3 ticks after the animation
-const rangeHitAfterRelease = 2; // OBS (Roe, jad.md 3.1): the ranged hit lands 5 ticks after the animation
+export const attackSpeed = 8; // OBS (Roe, jad.md 3.2): 95 of 97 gaps; TABLE: 8
+export const meleeSpeed = 4; // OBS (Roe, jad.md 3.2): 4 after a melee; WIKI: "every 4 ticks"
+export const windupTicks = 3; // OBS (Roe, jad.md 2, 4): the fireball leaves, and the rocks fall, 3 ticks after the animation
+export const rangeHitAfterRelease = 2; // OBS (Roe, jad.md 3.1): the ranged hit lands 5 ticks after the animation
 export const attackRange = 15; // WIKI: "up to 15 tiles"; OBS (Roe, jad.md 5): seen at 1 to 9 in the cave
 const maxHits = { melee: 97, range: 97, magic: 95 }; // WIKI (TzTok-Jad); OBS (Roe, jad.md 5): the recordings stay under them
 export const healerHpThreshold = 150; // OBS (Roe, jad.md 6.1): a hit landing while he is below 150 (8 of 8; strict)
 export const healerCount = 4; // OBS (Roe, jad.md 6.1); WIKI
-const healEvery = 4; // OBS (Roe, jad.md 6.3): heal animation every 4 ticks (576 of 578 gaps)
-const healAmount = 5; // WIKI (Yt-HurKot, Mod Ash): +5 per healer; OBS (Roe, jad.md 6.3): the healers' heal splats are 5
+export const healEvery = 4; // OBS (Roe, jad.md 6.3): heal animation every 4 ticks (576 of 578 gaps)
+export const healAmount = 5; // WIKI (Yt-HurKot, Mod Ash): +5 per healer; OBS (Roe, jad.md 6.3): the healers' heal splats are 5
 // OBS (Roe, jad.md 6.3): 4 ticks out of the player's reach, back to Jad. Only once the player has got away from it
 // (WIKI, Yt-HurKot: "too far from the Yt-HurKot"): in an Outside recording of the wave (12/2026) one that had fought
 // the player stood behind another, a tile out of reach, for 124 ticks and never turned back, nor did one 4 tiles

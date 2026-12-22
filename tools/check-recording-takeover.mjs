@@ -122,6 +122,14 @@
 //   cloud    each cloud in the air landing on the game's tick and tile
 //   hatch    each egg in the air hatching on the game's tick and tile
 //   shot     each shot in the air hitting the player on the game's tick
+//
+// For TzTok-Jad, every 10th tick too (--every=N), played on for up to 20 ticks (not past his death):
+//   attack   the ticks of his attacks, the game's
+//   healed   the ticks his Yt-HurKot heal him on, where the player turned none of them in the game meanwhile (the
+//            run's player does not attack)
+//   healers  each of them on the game's tile until then, or until the first of them turns back to Jad in the run
+//   swings   the ticks the ones on the player swing at him, over the same ticks
+//   landing  an attack released before the takeover hitting the player on the game's tick
 import { existsSync, readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { cacheZip, loadEnvironment } from "./determinism/harness.mjs";
@@ -143,6 +151,8 @@ const { modifierNpcTypeIds } = await import("../client/encounters/colosseum/cons
 const ocellusIds = await import("../client/encounters/ocellus/ids.js");
 const { readOcellusFight } = await import("../client/encounters/ocellus/takeover.js");
 const { readZebakFight } = await import("../client/toa/zebak/takeover.js");
+const { jadTakeoverRules } = await import("../client/encounters/fight-caves-jad/encounter.js");
+const { readJadFight } = await import("../client/encounters/fight-caves-jad/takeover.js");
 const { maggotKingTakeoverRules } = await import("../client/encounters/maggot-king/encounter.js");
 const { readMaggotKingFight } = await import("../client/encounters/maggot-king/takeover.js");
 const { araxxorTakeoverRules } = await import("../client/encounters/araxxor/encounter.js");
@@ -181,9 +191,9 @@ const refused = {};
 // A raid's recording is long: each fight of Ocellus in one is read once.
 const ocellusFights = new Map(), zebakFights = new Map();
 // The monsters of the Colosseum walk round its pillars and lose sight of the player behind them, and Zebak's jugs and
-// clouds keep to his platform: these arenas come from the game cache, where `npm run assets` has left one.
-if (existsSync(cacheZip)) for (const kind of ["colosseum", "zebak"]) await (await loadEnvironment()).prepareArena(kind);
-else console.error("no game cache: the Colosseum's pillars and Zebak's platform are not there");
+// clouds keep to his platform (Jad's healers walk round the cave's rocks): these arenas come from the game cache, where `npm run assets` has left one.
+if (existsSync(cacheZip)) for (const kind of ["colosseum", "zebak", jadTakeoverRules.kind]) await (await loadEnvironment()).prepareArena(kind);
+else console.error("no game cache: the Colosseum's pillars, Zebak's platform and the Fight Caves' rocks are not there");
 
 for (const file of files) {
   const text = file.endsWith(".gz") ? gunzipSync(readFileSync(file)).toString("utf8") : readFileSync(file, "utf8");
@@ -225,6 +235,10 @@ for (const file of files) {
     }
     if (taken.kind === "zebak") {
       checkZebak(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind === jadTakeoverRules.kind) {
+      checkJad(recording, T, taken, name);
       continue;
     }
     if (taken.kind === "maggot_king") {
@@ -558,6 +572,50 @@ function zebakFight(recording, T, toLocal) {
 }
 
 // The Maggot King taken over at T: his first turn in the run, and the bile under way, against what the game did.
+// TzTok-Jad taken over at T: his attacks, and his healers for as long as the run's player, who does not attack, leaves
+// them as the game's did.
+function checkJad(recording, T, taken, name) {
+  const { takeover } = taken.config.encounterConfig.options;
+  const at = `${name} ${T}`;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
+  const { attacks, healers, playerTiles, playerHits, deathTick } = readJadFight(recording, T, toLocal, jadTakeoverRules);
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const last = Math.min(T + 20, recording.lastTick, (deathTick ?? Infinity) - 1);
+  const firstAfter = (ticks) => Math.min(...ticks.filter((t) => t > T), Infinity);
+  const called = healers.filter(({ spawnTick }) => spawnTick <= T);
+  // The first of them to be hit, or to come, after the takeover: the run's go on otherwise from there.
+  const alikeTill = Math.min(last, firstAfter(healers.flatMap(({ hits, spawnTick }) => [spawnTick, ...hits.map(([t]) => t)])) - 1);
+  const run = { attacks: [], heals: [], swings: [], off: null, gaveUp: null };
+  const areaOf = (healer) => takeover.healers.find((each) => String(each.position) === String(healer.tiles.get(T)))?.area;
+  for (let t = T + 1; t <= last; t++) {
+    engine.advanceTick(playerTiles.get(t) ?? engine.player().position);
+    const clips = engine.getLastTickEvents().filter((event) => event.type === "inferno_visual").flatMap((event) => event.animations);
+    if (clips.some(({ actorId, clipId }) => actorId === "tztok-jad" && ["magic", "range", "melee"].includes(clipId))) run.attacks.push(t);
+    const theirs = engine.worldState.getNpcs().filter((npc) => npc.id.startsWith("yt-hurkot"));
+    if (takeover.healers.some(({ fighting }, n) => fighting && theirs[n]?.combat.targetId === null)) run.gaveUp ??= t;
+    if (t > alikeTill || run.gaveUp !== null) continue;
+    run.alikeTill = t;
+    if (clips.some(({ actorId, clipId }) => clipId === "heal" && theirs.find((npc) => npc.id === actorId)?.combat.targetId === null)) run.heals.push(t);
+    run.swings.push(...clips.filter(({ actorId, clipId }) => actorId.startsWith("yt-hurkot") && clipId === "attack").map(({ actorId }) => `${t} ${actorId.at(-1)}`));
+    for (const healer of called) {
+      const ours = theirs.find((npc) => npc.id.endsWith(`-${areaOf(healer)}`))?.position;
+      const game = healer.tiles.get(t);
+      if (game && String(ours) !== String(game)) run.off ??= `${t}: game ${game}, run ${ours}`;
+    }
+  }
+  const theirAttacks = attacks.map(({ t }) => t).filter((t) => t > T && t <= last);
+  count("attack", String(theirAttacks) === String(run.attacks), `${at}: game ${theirAttacks}, run ${run.attacks}`);
+  for (const { tick, damage } of takeover.landing) count("landing", playerHits.get(T + tick)?.includes(damage) ?? false, `${at}: ${T + tick} ${damage}`);
+  if (called.length === 0 || run.alikeTill === undefined) return;
+  const within = (ticks) => ticks.filter((t) => t > T && t <= run.alikeTill);
+  const heals = [...new Set(within(called.flatMap((healer) => healer.heals)))].sort((one, other) => one - other);
+  count("healed", String(heals) === String(run.heals), `${at}: game ${heals}, run ${run.heals}`);
+  count("healers", run.off === null, `${at}: ${run.off}`);
+  const swings = called.flatMap((healer) => within(healer.swings).map((t) => `${t} ${areaOf(healer)}`)).sort();
+  if (takeover.healers.some(({ fighting }) => fighting)) count("swings", String(swings) === String(run.swings.sort()), `${at}: game ${swings}, run ${run.swings}`);
+}
+
 function checkMaggotKing(recording, T, taken, name) {
   const rules = maggotKingTakeoverRules;
   const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(rules.kind).mapSquare);
