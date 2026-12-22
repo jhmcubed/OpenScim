@@ -24,7 +24,7 @@ async function ticksOf(name, change = {}) {
         projectiles: visuals.flatMap((event) => event.projectiles ?? []),
         messages: events.filter((event) => event.type === "game_message").map((event) => event.segments.map(({ text }) => text).join("")),
         playerHits: events.filter((event) => event.type === "hitsplat_spawned" && event.targetId === engine.player().id),
-        facing: boss?.facing, bossId: boss?.id, bossHp: boss?.vitals.hp, player: [...engine.player().position],
+        facing: boss?.facing, lockedFacing: boss?.lockedFacing, bossId: boss?.id, bossHp: boss?.vitals.hp, player: [...engine.player().position],
       };
       outcome = engine.getEncounterOutcome().phase;
     },
@@ -61,8 +61,16 @@ const where = (ticks, test) => ticks.flatMap((tick, n) => (tick && test(tick, n)
 {
   const { ticks } = await ticksOf("stare-retaliate");
   // Facing in 2048ths (0 south, 512 west, 1024 north, 1536 east): the game's own values, from an Outside recording.
+  // lockedFacing too: the renderer draws it over facing, so a stare that set only facing never showed.
   const facings = { SW: 256, NW: 735, NE: 1280, SE: 1825 };
-  for (const tick of ticks.filter((tick) => tick?.stare)) assert.equal(tick.facing, facings[tick.stare], "facing the stared quadrant");
+  for (const tick of ticks.filter((tick) => tick?.stare)) {
+    assert.equal(tick.facing, facings[tick.stare], "facing the stared quadrant");
+    assert.equal(tick.lockedFacing, facings[tick.stare], "drawn facing the stared quadrant");
+  }
+  // Across consecutive turns: each new stare is drawn on the tick it begins.
+  const turns = where(ticks, (tick, n) => tick.stare !== null && tick.stare !== ticks[n - 1]?.stare);
+  assert.ok(turns.length >= 3, "at least three turns in a row");
+  for (const n of turns) assert.equal(ticks[n].lockedFacing, facings[ticks[n].stare]);
   const answered = where(ticks, (tick) => tick.messages.some((text) => text.includes("retaliates with a powerful attack")));
   assert.ok(answered.length > 0);
   for (const n of answered) assert.ok(ticks[n].clips.includes("xarpus spit"), "the retaliation is his spit clip");
@@ -104,6 +112,15 @@ let idleHealed = 0;
   const spawns = [...new Set(ticks.filter(Boolean).flatMap((tick) => tick.exhumes.map((exhume) => exhume.spawnTick)))].sort((a, b) => a - b);
   assert.equal(spawns.length, 9);
   for (let n = 1; n < spawns.length; n++) assert.equal(spawns[n] - spawns[n - 1], 4);
+  // REC 4.4: a turn off the 8-tick schedule is his turn to the attacker's quadrant, drawn on the same tick.
+  const facings = { SW: 256, NW: 735, NE: 1280, SE: 1825 };
+  const screech = ticks.find((tick) => tick && tick.screechTick !== null).screechTick;
+  const retargets = where(ticks, (tick, n) => tick.phase === "p3" && tick.stare !== null && ticks[n - 1]?.stare && tick.stare !== ticks[n - 1].stare && (n - screech) % 8 !== 0);
+  assert.ok(retargets.length > 0, "a Hard Mode retarget");
+  for (const n of retargets) {
+    assert.equal(ticks[n].facing, facings[ticks[n].stare]);
+    assert.equal(ticks[n].lockedFacing, facings[ticks[n].stare]);
+  }
 }
 
 // Entry Mode (REC 3.3): no splatters, a spit makes one pool.

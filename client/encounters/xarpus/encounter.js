@@ -400,7 +400,8 @@ export class XarpusEncounter {
   stareAt(context, quadrant) {
     this.stare = quadrant;
     const boss = this.boss(context);
-    if (boss) boss.facing = stareFacing[quadrant];
+    // Both, as face() sets them for a spit: the renderer draws lockedFacing over facing.
+    if (boss) boss.facing = boss.lockedFacing = stareFacing[quadrant];
   }
   // REC 4.3 (43/43 normal, 15/15 hard): an attack begun from a tile of the quadrant he stares at is answered on
   // the same tick; the others never are.
