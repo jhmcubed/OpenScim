@@ -44,6 +44,17 @@
 //   travel tile         he stands on the game's tile on every tick until he charges
 // His throws and swings are not compared: the game sends no sequence that goes on into the same one.
 //
+// For Zebak, every 10th tick too (--every=N), played on for up to 20 ticks, the run's player walking where the recording
+// has them and not attacking:
+//   attack, attack in the waves, attack after a roar  his next spit, bite or special on the game's tick
+//   special     the special that was due is the game's, on its tick
+//   roar        a roar under way comes on the game's tick
+//   crests      the waves on the game's tiles on every tick (those risen by then, and the gaps of those to come)
+//   flight      a spit on its way lands on a tick the game has a hitsplat of the player's on
+//   blood       his next blood spell on the game's tick, and the game's of the two (before his next special)
+//   jug         a pushed jug's tiles
+//   cloud       a cloud's hitpoints run out on the game's tick
+//
 // For the Maggot King, every 10th tick too (--every=N), played on for up to 20 ticks:
 //   turn     his first turn in the run (a spit, a slam or a screech) on the game's tick
 //   kind     its kind the game's (the rotation's style, or a slam), where both are attacks: whether the rotation
@@ -131,6 +142,7 @@ const { colosseumSpotAnimIds } = await import("../client/encounters/sol-heredit/
 const { modifierNpcTypeIds } = await import("../client/encounters/colosseum/constants.js");
 const ocellusIds = await import("../client/encounters/ocellus/ids.js");
 const { readOcellusFight } = await import("../client/encounters/ocellus/takeover.js");
+const { readZebakFight } = await import("../client/toa/zebak/takeover.js");
 const { maggotKingTakeoverRules } = await import("../client/encounters/maggot-king/encounter.js");
 const { readMaggotKingFight } = await import("../client/encounters/maggot-king/takeover.js");
 const { araxxorTakeoverRules } = await import("../client/encounters/araxxor/encounter.js");
@@ -167,11 +179,11 @@ const count = (name, same, detail) => {
 };
 const refused = {};
 // A raid's recording is long: each fight of Ocellus in one is read once.
-const ocellusFights = new Map();
-// The monsters of the Colosseum walk round its pillars and lose sight of the player behind them: its arena comes from
-// the game cache, where `npm run assets` has left one.
-if (existsSync(cacheZip)) await (await loadEnvironment()).prepareArena("colosseum");
-else console.error("no game cache: the Colosseum's pillars are not there");
+const ocellusFights = new Map(), zebakFights = new Map();
+// The monsters of the Colosseum walk round its pillars and lose sight of the player behind them, and Zebak's jugs and
+// clouds keep to his platform: these arenas come from the game cache, where `npm run assets` has left one.
+if (existsSync(cacheZip)) for (const kind of ["colosseum", "zebak"]) await (await loadEnvironment()).prepareArena(kind);
+else console.error("no game cache: the Colosseum's pillars and Zebak's platform are not there");
 
 for (const file of files) {
   const text = file.endsWith(".gz") ? gunzipSync(readFileSync(file)).toString("utf8") : readFileSync(file, "utf8");
@@ -209,6 +221,10 @@ for (const file of files) {
     }
     if (taken.kind === "ocellus") {
       checkOcellus(recording, T, taken, name);
+      continue;
+    }
+    if (taken.kind === "zebak") {
+      checkZebak(recording, T, taken, name);
       continue;
     }
     if (taken.kind === "maggot_king") {
@@ -470,6 +486,74 @@ function ocellusFight(recording, T, toLocal) {
   const fight = readOcellusFight(recording, T, toLocal);
   fight.sequences = recording.lines.filter((line) => line.e === "anim" && line.who?.k === "npc" && line.who.i === fight.index).map(({ t, a }) => ({ t, a }));
   ocellusFights.set(recording, [...(ocellusFights.get(recording) ?? []), fight]);
+  return fight;
+}
+
+// Zebak taken over at T: his next turn, and what was under way, for 20 ticks or until he is enraged in the recording.
+function checkZebak(recording, T, taken, name) {
+  if (T % every) return;
+  const at = `${name} ${T}`;
+  const toLocal = localTileOf(encounterRegistry.getDescriptorOfKindOrVariant(taken.kind).mapSquare);
+  const fight = zebakFight(recording, T, toLocal);
+  const { takeover } = taken.config.encounterConfig.options;
+  const engine = buildSimulationEngine({ ...taken.config, objTypeLoader, combatSeed: T }, { encounterSeed: T });
+  engine.setMechanicsConfig({ ...engine.mechanicsConfig, infiniteHealth: true });
+  const { encounter } = engine;
+  const { phases } = encounter;
+  const last = Math.min(T + 20, recording.lastTick, (fight.deadAt ?? Infinity) - 1, fight.enragedAt > T ? fight.enragedAt - 1 : Infinity);
+  const run = { turn: null, special: null, roar: null, cast: null, crests: new Map(), jugs: new Map() };
+  const jugs = phases.of("jug").filter(({ step }) => step), clouds = phases.of("cloud").filter(({ diedTick }) => diedTick === undefined);
+  const jugTiles = jugs.map(({ actor }) => String(actor.position));
+  const hits = new Set();
+  for (let t = T + 1; t <= last; t++) {
+    const { active, autoCount } = { active: phases.active, autoCount: encounter.autoCount };
+    const spellIndex = encounter.bloodSpellIndex, attackTick = encounter.attackTick;
+    engine.advanceTick(fight.ticks.get(t)?.player ?? engine.player().position);
+    if (phases.active && phases.active !== active) run.special ??= { t, kind: phases.active.kind };
+    if (encounter.attackTick !== attackTick) run.turn ??= t;
+    if (encounter.autoCount < autoCount) run.cast ??= { t, clouds: spellIndex === 0 };
+    const visuals = engine.getLastTickEvents().filter(({ type }) => type === "inferno_visual");
+    if (visuals.some(({ greatRoarStart }) => greatRoarStart)) run.roar ??= t;
+    for (const hit of engine.damageHistory) if (hit.targetId === "player" && hit.tick === engine.currentTick && hit.source === "Zebak") hits.add(t);
+    run.crests.set(t, new Set(phases.waveFronts.filter(({ startTick }) => startTick <= 0).flatMap(({ actors }) => actors.map(({ actor }) => String(actor.position)))));
+    run.jugs.set(t, jugs.map(({ actor }) => String(actor.position)));
+  }
+  const special = fight.specials.find(({ start }) => start > T);
+  const turn = Math.min(fight.spits.find(({ t }) => t > T)?.t ?? Infinity, special?.start ?? Infinity);
+  const { active, queue } = takeover.specials;
+  const during = active ? (active.kind === "roar" ? " after a roar" : " in the waves") : takeover.enraged ? " enraged" : "";
+  if (turn <= last) count(`attack${during}`, run.turn === turn, `${at}: game ${turn}, run ${run.turn}, path ${takeover.mechanics.path}`);
+  if (queue.length > 0 && special?.start <= last) count("special", run.special?.t === special.start && run.special.kind === special.kind, `${at}: game ${special.start} ${special.kind}, run ${run.special?.t} ${run.special?.kind}`);
+  const roar = active?.kind === "roar" ? fight.roars.find((t) => t > T) : undefined;
+  if (roar <= last) count("roar", run.roar === roar, `${at}: game ${roar}, run ${run.roar}`);
+  const cast = fight.casts.find(({ t }) => t > T);
+  if (cast?.t <= last && cast.clouds !== null && !(special?.start <= cast.t && queue.length === 0)) count("blood", run.cast?.t === cast.t && run.cast.clouds === cast.clouds, `${at}: game ${cast.t} ${cast.clouds}, run ${run.cast?.t} ${run.cast?.clouds}`);
+  for (const { lands } of takeover.flights) if (T + lands <= last) count("flight", hits.has(T + lands) === fight.hits.has(T + lands), `${at}: ${T + lands}, run ${hits.has(T + lands)}`);
+  const standing = (kind, t) => fight.npcs.filter((npc) => npc.kind === kind && npc.at <= T && npc.track.has(t)).map((npc) => String(npc.track.get(t).tile));
+  if (takeover.crests.length > 0) {
+    let off = null;
+    for (let t = T + 1; t <= last; t++) if (String(standing("wave", t).sort()) !== String([...run.crests.get(t)].sort())) off ??= t;
+    count("crests", off === null, `${at}: ${off} game ${off && standing("wave", off).length}, run ${off && run.crests.get(off).size}`);
+  }
+  // Until the game's meets something, or the player's team breaks it.
+  for (const [i, jug] of jugs.entries()) {
+    const game = fight.npcs.find((npc) => npc.kind === "jug" && npc.at <= T && String(npc.track.get(T)?.tile) === jugTiles[i]);
+    let off = null;
+    for (let t = T + 1; t <= Math.min(last, T + 8) && game.track.has(t) && !(game.brokenAt <= t); t++) {
+      if (run.jugs.get(t)[i] !== String(game.track.get(t).tile)) off ??= `${t} run ${run.jugs.get(t)[i]}, game ${game.track.get(t).tile}`;
+    }
+    count("jug", off === null, `${at}: ${off}`);
+  }
+  for (const [i, cloud] of clouds.entries()) {
+    const game = fight.npcs.filter((npc) => npc.kind === "cloud" && npc.at <= T && npc.track.has(T) && !(npc.goneAt <= T) && npc.lost.at(-1)?.t > T)[i]?.lost.at(-1).t;
+    if (game <= last) count("cloud", cloud.diedTick + T === game, `${at}: game ${game}, run ${cloud.diedTick + T}`);
+  }
+}
+function zebakFight(recording, T, toLocal) {
+  const known = (zebakFights.get(recording) ?? []).find((fight) => fight.ticks.has(T));
+  if (known) return known;
+  const fight = readZebakFight(recording, T, toLocal);
+  zebakFights.set(recording, [...(zebakFights.get(recording) ?? []), fight]);
   return fight;
 }
 
